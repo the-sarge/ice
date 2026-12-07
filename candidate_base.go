@@ -66,7 +66,6 @@ type writeAborter interface {
 }
 
 // Save a time reference to calculate monotonic time for candidate last sent/received.
-// nolint: gochecknoglobals
 var timeRef = time.Now()
 
 // getMonoNanos returns the monotonic nanoseconds of a time t since timeRef.
@@ -163,7 +162,7 @@ func (c *candidateBase) SetComponent(component uint16) {
 // candidates of the same family.
 // Unlike libwebrtc, the high byte is a counter rather than a network adapter
 // preference, since Pion has no adapter types.
-func (c *candidateBase) LocalPreference() uint16 { //nolint:cyclop
+func (c *candidateBase) LocalPreference() uint16 {
 	if c.candidateType == CandidateTypeRelay {
 		otherPref := (maxRelayLocalPreferenceStep-uint16(c.localPreferenceStep))<<8 | c.addressPrecedence()
 
@@ -294,7 +293,7 @@ func (c *candidateBase) start(a *Agent, conn net.PacketConn, initializedCh <-cha
 	go c.recvLoop(initializedCh)
 }
 
-var bufferPool = sync.Pool{ // nolint:gochecknoglobals
+var bufferPool = sync.Pool{
 	New: func() any {
 		buf := make([]byte, receiveMTU)
 
@@ -401,7 +400,7 @@ func (c *candidateBase) handleInboundPacket(buf []byte, attrs packetio.Attribute
 	}
 
 	if !c.validateSTUNTrafficCache(srcAddr) {
-		remoteCandidate, valid := agent.validateNonSTUNTraffic(c, srcAddr) //nolint:contextcheck
+		remoteCandidate, valid := agent.validateNonSTUNTraffic(c, srcAddr)
 		if !valid {
 			agent.log.Warnf("Discarded message from %s, not a valid remote candidate", srcAddr)
 
@@ -444,7 +443,6 @@ func (c *candidateBase) handleInboundSTUNMessage(buf []byte, srcAddr netip.AddrP
 	}
 
 	if err := agent.loop.Run(c, func(_ context.Context) {
-		// nolint: contextcheck
 		agent.handleInbound(msg, c, srcAddr)
 	}); err != nil {
 		agent.log.Warnf("Failed to handle message: %v", err)
@@ -903,7 +901,7 @@ func (c *candidateBase) extensionsEqual(other []CandidateExtension) bool {
 
 // UnmarshalCandidate Parses a candidate from a string
 // https://datatracker.ietf.org/doc/html/rfc5245#section-15.1
-func UnmarshalCandidate(raw string) (Candidate, error) { //nolint:cyclop
+func UnmarshalCandidate(raw string) (Candidate, error) {
 	// Handle candidates with the "candidate:" prefix as defined in RFC 5245 section 15.1.
 	raw = strings.TrimPrefix(raw, "candidate:")
 
@@ -1021,14 +1019,13 @@ func UnmarshalCandidate(raw string) (Candidate, error) { //nolint:cyclop
 // Read an ice-char token from the raw string
 // ice-char = ALPHA / DIGIT / "+" / "/"
 // stop reading when a space is encountered or the end of the string.
-func readCandidateCharToken(raw string, start int, limit int) (string, int, error) { //nolint:cyclop
+func readCandidateCharToken(raw string, start int, limit int) (string, int, error) {
 	for i, char := range raw[start:] {
 		if char == 0x20 { // SP
 			return raw[start : start+i], start + i + 1, nil
 		}
 
 		if i == limit {
-			//nolint: err113 // handled by caller
 			return "", 0, fmt.Errorf("token too long: %s expected 1x%d", raw[start:start+i], limit)
 		}
 
@@ -1036,7 +1033,7 @@ func readCandidateCharToken(raw string, start int, limit int) (string, int, erro
 			(char < 'a' || char > 'z') &&
 			(char < '0' || char > '9') &&
 			char != '+' && char != '/' {
-			return "", 0, fmt.Errorf("invalid ice-char token: %c", char) //nolint: err113 // handled by caller
+			return "", 0, fmt.Errorf("invalid ice-char token: %c", char)
 		}
 	}
 
@@ -1067,12 +1064,11 @@ func readCandidateDigitToken(raw string, start, limit int) (uint64, int, error) 
 		}
 
 		if i == limit {
-			//nolint: err113 // handled by caller
 			return 0, 0, fmt.Errorf("token too long: %s expected 1x%d", raw[start:start+i], limit)
 		}
 
 		if char < '0' || char > '9' {
-			return 0, 0, fmt.Errorf("invalid digit token: %c", char) //nolint: err113 // handled by caller
+			return 0, 0, fmt.Errorf("invalid digit token: %c", char)
 		}
 
 		val = val*10 + uint64(char-'0')
@@ -1089,7 +1085,7 @@ func readCandidatePort(raw string, start int) (int, int, error) {
 	}
 
 	if port > 65535 {
-		return 0, 0, fmt.Errorf("invalid RFC 4566 port %d", port) //nolint: err113 // handled by caller
+		return 0, 0, fmt.Errorf("invalid RFC 4566 port %d", port)
 	}
 
 	return int(port), pos, nil
@@ -1103,7 +1099,6 @@ func readCandidateComponent(raw string, start int) (uint16, int, error) {
 	}
 
 	if component > math.MaxUint16 {
-		//nolint: err113 // handled by caller
 		return 0, 0, fmt.Errorf("invalid RFC 8445 component-id %d", component)
 	}
 
@@ -1118,7 +1113,6 @@ func readCandidatePriority(raw string, start int) (uint32, int, error) {
 	}
 
 	if priority > math.MaxUint32 {
-		//nolint: err113 // handled by caller
 		return 0, 0, fmt.Errorf("invalid RFC 8445 priority %d", priority)
 	}
 
@@ -1138,7 +1132,7 @@ func readCandidateByteString(raw string, start int) (string, int, error) {
 		if (char < 0x01 || char > 0x09) &&
 			(char < 0x0B || char > 0x0C) &&
 			(char < 0x0E || char > 0xFF) {
-			return "", 0, fmt.Errorf("invalid byte-string character: %c", char) //nolint: err113 // handled by caller
+			return "", 0, fmt.Errorf("invalid byte-string character: %c", char)
 		}
 	}
 

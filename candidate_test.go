@@ -73,7 +73,7 @@ func TestCandidatePriority(t *testing.T) {
 
 func TestCandidateLastSent(t *testing.T) {
 	candidate := candidateBase{}
-	require.Equal(t, candidate.LastSent(), time.Time{})
+	require.Equal(t, time.Time{}, candidate.LastSent())
 	now := time.Now()
 	candidate.setLastSent(now)
 	require.WithinDuration(t, candidate.LastSent(), now, 1*time.Microsecond)
@@ -81,7 +81,7 @@ func TestCandidateLastSent(t *testing.T) {
 
 func TestCandidateLastReceived(t *testing.T) {
 	candidate := candidateBase{}
-	require.Equal(t, candidate.LastReceived(), time.Time{})
+	require.Equal(t, time.Time{}, candidate.LastReceived())
 	now := time.Now()
 	candidate.setLastReceived(now)
 	require.WithinDuration(t, candidate.LastReceived(), now, 1*time.Microsecond)
@@ -89,7 +89,9 @@ func TestCandidateLastReceived(t *testing.T) {
 
 func TestCandidateFoundation(t *testing.T) {
 	// All fields are the same
-	require.Equal(t, (&candidateBase{candidateType: CandidateTypeHost, networkType: NetworkTypeUDP4, address: "A"}).Foundation(), (&candidateBase{candidateType: CandidateTypeHost, networkType: NetworkTypeUDP4, address: "A"}).Foundation())
+	c1 := &candidateBase{candidateType: CandidateTypeHost, networkType: NetworkTypeUDP4, address: "A"}
+	c2 := &candidateBase{candidateType: CandidateTypeHost, networkType: NetworkTypeUDP4, address: "A"}
+	require.Equal(t, c1.Foundation(), c2.Foundation())
 
 	// Different Address
 	require.NotEqual(t, (&candidateBase{candidateType: CandidateTypeHost, networkType: NetworkTypeUDP4, address: "A"}).Foundation(), (&candidateBase{candidateType: CandidateTypeHost, networkType: NetworkTypeUDP4, address: "B"}).Foundation())
@@ -342,7 +344,7 @@ func TestCandidateWriteTo(t *testing.T) {
 	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IP{127, 0, 0, 1}, Port: 0})
 	require.NoError(t, err, "error creating test TCP listener")
 
-	conn, err := net.DialTCP("tcp", nil, listener.Addr().(*net.TCPAddr)) // nolint
+	conn, err := net.DialTCP("tcp", nil, listener.Addr().(*net.TCPAddr))
 	require.NoError(t, err, "error dialing test TCP connection")
 
 	loggerFactory := logging.NewDefaultLoggerFactory()
@@ -640,7 +642,7 @@ func TestUnmarshalCandidateExtensions(t *testing.T) {
 				req.Error(err)
 			} else {
 				req.NoError(err)
-				req.EqualValuesf(testCase.expected, actual, "UnmarshalCandidateExtensions() did not return the expected value %v", testCase.value)
+				req.Equalf(testCase.expected, actual, "UnmarshalCandidateExtensions() did not return the expected value %v", testCase.value)
 			}
 		})
 	}
@@ -670,7 +672,7 @@ func TestCandidateGetExtension(t *testing.T) {
 		value, ok = candidate.GetExtension("b")
 		require.False(t, ok)
 		require.Equal(t, "b", value.Key)
-		require.Equal(t, "", value.Value)
+		require.Empty(t, value.Value)
 	})
 
 	// This is undefined behavior in the spec; extension-att-name is not unique
@@ -719,7 +721,7 @@ func TestCandidateGetExtension(t *testing.T) {
 
 		require.False(t, ok)
 		require.Equal(t, "tcptype", tcpType.Key)
-		require.Equal(t, "", tcpType.Value)
+		require.Empty(t, tcpType.Value)
 	})
 }
 
@@ -745,7 +747,7 @@ func TestBaseCandidateMarshalExtensions(t *testing.T) {
 		require.NoError(t, err)
 
 		value := candidate.marshalExtensions()
-		require.Equal(t, "", value)
+		require.Empty(t, value)
 	})
 
 	t.Run("Marshal TCPType no extension", func(t *testing.T) {
@@ -866,15 +868,15 @@ func TestCandidateAddExtension(t *testing.T) {
 
 		ext, ok := candidate.GetExtension("tcptype")
 		require.True(t, ok)
-		require.Equal(t, ext, CandidateExtension{"tcptype", "active"})
-		require.Equal(t, candidate.Extensions(), []CandidateExtension{{"tcptype", "active"}})
+		require.Equal(t, CandidateExtension{"tcptype", "active"}, ext)
+		require.Equal(t, []CandidateExtension{{"tcptype", "active"}}, candidate.Extensions())
 
 		require.NoError(t, candidate.AddExtension(CandidateExtension{"a", "b"}))
 
 		ext, ok = candidate.GetExtension("tcptype")
 		require.True(t, ok)
-		require.Equal(t, ext, CandidateExtension{"tcptype", "active"})
-		require.Equal(t, candidate.Extensions(), []CandidateExtension{{"tcptype", "active"}, {"a", "b"}})
+		require.Equal(t, CandidateExtension{"tcptype", "active"}, ext)
+		require.Equal(t, []CandidateExtension{{"tcptype", "active"}, {"a", "b"}}, candidate.Extensions())
 	})
 
 	t.Run("TcpType change extension", func(t *testing.T) {

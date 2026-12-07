@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 // Package ice ...
-//
-//nolint:dupl
 package ice
 
 import (

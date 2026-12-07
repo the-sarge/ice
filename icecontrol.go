@@ -11,7 +11,7 @@ import (
 
 // tiebreaker is common helper for ICE-{CONTROLLED,CONTROLLING}
 // and represents the so-called tiebreaker number.
-type tiebreaker uint64
+type tiebreaker uint64 //nolint:recvcheck // stun.Setter uses value receiver; stun.Getter requires pointer receiver
 
 const tiebreakerSize = 8 // 64 bit
 
@@ -39,7 +39,7 @@ func (a *tiebreaker) GetFromAs(m *stun.Message, t stun.AttrType) error {
 }
 
 // AttrControlled represents ICE-CONTROLLED attribute.
-type AttrControlled uint64
+type AttrControlled uint64 //nolint:recvcheck // stun.Setter uses value receiver; stun.Getter requires pointer receiver
 
 // AddTo adds ICE-CONTROLLED to message.
 func (c AttrControlled) AddTo(m *stun.Message) error {
@@ -52,7 +52,7 @@ func (c *AttrControlled) GetFrom(m *stun.Message) error {
 }
 
 // AttrControlling represents ICE-CONTROLLING attribute.
-type AttrControlling uint64
+type AttrControlling uint64 //nolint:recvcheck // stun.Setter uses value receiver; stun.Getter requires pointer receiver
 
 // AddTo adds ICE-CONTROLLING to message.
 func (c AttrControlling) AddTo(m *stun.Message) error {
@@ -65,7 +65,7 @@ func (c *AttrControlling) GetFrom(m *stun.Message) error {
 }
 
 // AttrControl is helper that wraps ICE-{CONTROLLED,CONTROLLING}.
-type AttrControl struct {
+type AttrControl struct { //nolint:recvcheck // stun.Setter uses value receiver; stun.Getter requires pointer receiver
 	Role       Role
 	Tiebreaker uint64
 }

@@ -93,7 +93,7 @@ func TestListenUDP(t *testing.T) {
 	}()
 
 	_, localAddrs, err := localInterfaces(agent.net, agent.interfaceFilter, agent.hostIPFilter(), []NetworkType{NetworkTypeUDP4}, false)
-	require.NotEqual(t, len(localAddrs), 0, "localInterfaces found no interfaces, unable to test")
+	require.NotEmpty(t, localAddrs, "localInterfaces found no interfaces, unable to test")
 	require.NoError(t, err)
 
 	ip := localAddrs[0].addr.AsSlice()
@@ -299,7 +299,7 @@ func TestLoopbackCandidate(t *testing.T) {
 	muxWithLo, errlo := NewMultiUDPMuxFromPort(12501, UDPMuxFromPortWithLoopback())
 	require.NoError(t, errlo)
 
-	unspecConn, errconn := net.ListenPacket("udp", ":0") // nolint: noctx
+	unspecConn, errconn := net.ListenPacket("udp", ":0")
 	require.NoError(t, errconn)
 	defer func() {
 		_ = unspecConn.Close()
@@ -358,7 +358,7 @@ func TestSTUNConcurrency(t *testing.T) {
 
 	defer test.TimeOut(time.Second * 30).Stop()
 
-	serverListener, err := net.ListenPacket("udp4", localhostIPStr+":0") // nolint: noctx
+	serverListener, err := net.ListenPacket("udp4", localhostIPStr+":0")
 	require.NoError(t, err)
 	serverPort := portFromAddr(t, serverListener.LocalAddr())
 
@@ -369,7 +369,7 @@ func TestSTUNConcurrency(t *testing.T) {
 	}()
 
 	urls := []*stun.URI{}
-	for i := 0; i <= 10; i++ {
+	for range 11 {
 		urls = append(urls, &stun.URI{Scheme: stun.SchemeTypeSTUN, Host: localhostIPStr, Port: serverPort + 1})
 	}
 	urls = append(urls, &stun.URI{Scheme: stun.SchemeTypeSTUN, Host: localhostIPStr, Port: serverPort})
@@ -439,7 +439,7 @@ func TestTURNConcurrency(t *testing.T) {
 		urls := []*stun.URI{}
 		// avoid long delay on unreachable ports on Windows
 		if runtime.GOOS != "windows" {
-			for i := 0; i <= 10; i++ {
+			for i := range 11 {
 				urls = append(urls, &stun.URI{Scheme: scheme, Host: localhostIPStr, Username: "username", Password: "password", Proto: protocol, Port: serverPort + 1 + i})
 			}
 		}
@@ -464,7 +464,7 @@ func TestTURNConcurrency(t *testing.T) {
 	}
 
 	t.Run("UDP Relay", func(t *testing.T) {
-		serverListener, err := net.ListenPacket("udp", localhostIPStr+":0") // nolint: noctx
+		serverListener, err := net.ListenPacket("udp", localhostIPStr+":0")
 		require.NoError(t, err)
 		serverPort := portFromAddr(t, serverListener.LocalAddr())
 
@@ -472,7 +472,7 @@ func TestTURNConcurrency(t *testing.T) {
 	})
 
 	t.Run("TCP Relay", func(t *testing.T) {
-		serverListener, err := net.Listen("tcp", localhostIPStr+":0") // nolint: noctx
+		serverListener, err := net.Listen("tcp", localhostIPStr+":0")
 		require.NoError(t, err)
 		serverPort := portFromAddr(t, serverListener.Addr())
 
@@ -483,7 +483,7 @@ func TestTURNConcurrency(t *testing.T) {
 		certificate, genErr := selfsign.GenerateSelfSigned()
 		require.NoError(t, genErr)
 
-		serverListener, err := tls.Listen("tcp", localhostIPStr+":0", &tls.Config{ //nolint:gosec
+		serverListener, err := tls.Listen("tcp", localhostIPStr+":0", &tls.Config{
 			Certificates: []tls.Certificate{certificate},
 		})
 		require.NoError(t, err)
@@ -510,7 +510,7 @@ func TestSTUNTURNConcurrency(t *testing.T) {
 
 	defer test.TimeOut(time.Second * 8).Stop()
 
-	serverListener, err := net.ListenPacket("udp4", localhostIPStr+":0") // nolint: noctx
+	serverListener, err := net.ListenPacket("udp4", localhostIPStr+":0")
 	require.NoError(t, err)
 	serverPort := portFromAddr(t, serverListener.LocalAddr())
 
@@ -521,7 +521,7 @@ func TestSTUNTURNConcurrency(t *testing.T) {
 	}()
 
 	urls := []*stun.URI{}
-	for i := 0; i <= 10; i++ {
+	for range 11 {
 		urls = append(urls, &stun.URI{Scheme: stun.SchemeTypeSTUN, Host: localhostIPStr, Port: serverPort + 1})
 	}
 	urls = append(urls, &stun.URI{Scheme: stun.SchemeTypeTURN, Proto: stun.ProtoTypeUDP, Host: localhostIPStr, Port: serverPort, Username: "username", Password: "password"})
@@ -560,7 +560,7 @@ func TestTURNSrflx(t *testing.T) {
 
 	defer test.TimeOut(time.Second * 30).Stop()
 
-	serverListener, err := net.ListenPacket("udp4", localhostIPStr+":0") // nolint: noctx
+	serverListener, err := net.ListenPacket("udp4", localhostIPStr+":0")
 	require.NoError(t, err)
 	serverPort := portFromAddr(t, serverListener.LocalAddr())
 
@@ -603,29 +603,29 @@ func TestGatherCandidatesRelayProducesRelay(t *testing.T) {
 			}
 			bindAddr := net.JoinHostPort(host, "0")
 			// Vnet does not support IPv6; exercise real loopback sockets.
-			peer, err := net.ListenPacket(relayNetwork.String(), bindAddr) //nolint:noctx
+			peer, err := net.ListenPacket(relayNetwork.String(), bindAddr)
 			skipOnPermission(t, err, "listening on loopback")
 			if network.IsIPv6() && (errors.Is(err, syscall.EAFNOSUPPORT) ||
 				errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, syscall.EPROTONOSUPPORT)) {
 				t.Skipf("IPv6 loopback unavailable: %v", err)
 			}
 			require.NoError(t, err)
-			defer peer.Close() //nolint:errcheck
+			defer peer.Close()
 
 			conf := turn.ServerConfig{Realm: "pion.ly", AuthHandler: optimisticAuthHandler, StrictAddressFamily: true}
 			generator := &turn.RelayAddressGeneratorNone{Address: host}
 			var addr net.Addr
 			proto := stun.ProtoTypeUDP
 			if network.IsUDP() {
-				listener, listenErr := net.ListenPacket(network.String(), bindAddr) //nolint:noctx
+				listener, listenErr := net.ListenPacket(network.String(), bindAddr)
 				require.NoError(t, listenErr)
-				defer listener.Close() //nolint:errcheck
+				defer listener.Close()
 				addr = listener.LocalAddr()
 				conf.PacketConnConfigs = []turn.PacketConnConfig{{PacketConn: listener, RelayAddressGenerator: generator}}
 			} else {
-				listener, listenErr := net.Listen(network.String(), bindAddr) //nolint:noctx
+				listener, listenErr := net.Listen(network.String(), bindAddr)
 				require.NoError(t, listenErr)
-				defer listener.Close() //nolint:errcheck
+				defer listener.Close()
 				addr = listener.Addr()
 				proto = stun.ProtoTypeTCP
 				conf.ListenerConfigs = []turn.ListenerConfig{{Listener: listener, RelayAddressGenerator: generator}}
@@ -682,7 +682,7 @@ type unresolvableRelayGatherNet struct {
 func (n *unresolvableRelayGatherNet) ResolveUDPAddr(string, string) (*net.UDPAddr, error) {
 	n.resolveUDPCalls.Add(1)
 
-	return nil, errors.New("DNS unavailable") //nolint:err113 // test
+	return nil, errors.New("DNS unavailable")
 }
 
 func newRelayGatherNet(addr *net.UDPAddr) *relayGatherNet {
@@ -917,7 +917,7 @@ func (n *hostGatherNet) ListenUDP(network string, laddr *net.UDPAddr) (transport
 		laddr = n.addr
 	}
 
-	return net.ListenUDP(network, laddr) //nolint:wrapcheck
+	return net.ListenUDP(network, laddr)
 }
 
 func (n *hostGatherNet) ListenTCP(string, *net.TCPAddr) (transport.TCPListener, error) {
@@ -1015,7 +1015,7 @@ func (n *srflxListenCaptureNet) ListenUDP(network string, laddr *net.UDPAddr) (t
 	}
 	n.mu.Unlock()
 
-	return net.ListenUDP(network, &net.UDPAddr{IP: net.IPv4zero, Port: 0}) //nolint:wrapcheck
+	return net.ListenUDP(network, &net.UDPAddr{IP: net.IPv4zero, Port: 0})
 }
 
 func (n *srflxListenCaptureNet) ListenTCP(string, *net.TCPAddr) (transport.TCPListener, error) {
@@ -1153,7 +1153,7 @@ func (c *errorPacketConn) ReadFrom(_ []byte) (int, net.Addr, error) {
 }
 
 func (c *errorPacketConn) WriteTo(_ []byte, _ net.Addr) (int, error) {
-	return 0, errors.New("write failure") //nolint:err113 // test
+	return 0, errors.New("write failure")
 }
 
 func (c *errorPacketConn) Close() error {
@@ -1181,6 +1181,7 @@ func (n *errorTurnNet) ListenTCP(string, *net.TCPAddr) (transport.TCPListener, e
 }
 
 func (n *errorTurnNet) Dial(string, string) (net.Conn, error) { return nil, transport.ErrNotSupported }
+
 func (n *errorTurnNet) DialUDP(string, *net.UDPAddr, *net.UDPAddr) (transport.UDPConn, error) {
 	return nil, transport.ErrNotSupported
 }
@@ -1340,7 +1341,7 @@ func TestGatherCandidatesRelayRespectsInterfaceFilter(t *testing.T) {
 		WithNet(netCapture),
 		WithMulticastDNSMode(MulticastDNSModeDisabled),
 		WithInterfaceFilter(func(iface string) bool {
-			return iface == "eth0" //nolint:goconst
+			return iface == "eth0"
 		}),
 		WithIncludeLoopback(),
 	)
@@ -1367,7 +1368,7 @@ func TestGatherCandidatesRelayRespectsInterfaceFilter(t *testing.T) {
 	}
 }
 
-func TestGatherCandidatesRelayRespectsNetworkTypeAndTransport(t *testing.T) { //nolint:cyclop
+func TestGatherCandidatesRelayRespectsNetworkTypeAndTransport(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	for _, transportType := range []NetworkType{NetworkTypeUDP4, NetworkTypeUDP6} {
@@ -1703,7 +1704,7 @@ func TestGatherCandidatesRelayProxySkipsTURNResolution(t *testing.T) {
 	agent.turnClientFactory = func(cfg *turn.ClientConfig) (turnClient, error) {
 		clientConfig <- cfg
 
-		return nil, errors.New("stop after capturing config") //nolint:err113 // test
+		return nil, errors.New("stop after capturing config")
 	}
 
 	agent.gatherCandidatesRelay(context.Background(), mustGatherConfigForAgent(t, agent, agentGatherOptions...), agent.gatherGeneration)
@@ -1984,7 +1985,7 @@ func TestResolveAddressRewriteRespectsInterface(t *testing.T) {
 	}
 }
 
-func TestGatherAddressRewriteAppendHostMux(t *testing.T) { //nolint:cyclop
+func TestGatherAddressRewriteAppendHostMux(t *testing.T) {
 	for _, testCase := range []struct {
 		name     string
 		network  NetworkType
@@ -2252,7 +2253,7 @@ func TestGatherCandidatesLocalHostErrorPaths(t *testing.T) {
 
 		agent.gatherCandidatesLocal(context.Background(), mustGatherConfigForAgent(t, agent, WithNetworkTypes([]NetworkType{NetworkTypeUDP4})), agent.gatherGeneration)
 
-		agent.loop.Run(agent.loop, func(context.Context) { //nolint:errcheck,gosec
+		_ = agent.loop.Run(agent.loop, func(context.Context) {
 			assert.Empty(t, agent.localCandidates[NetworkTypeUDP4])
 		})
 	})
@@ -2595,7 +2596,7 @@ func TestTURNContext(t *testing.T) {
 	defer test.CheckRoutines(t)()
 	defer test.TimeOut(time.Second * 3).Stop()
 
-	listener, err := net.ListenPacket("udp4", "127.0.0.1:0") // nolint: noctx
+	listener, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	skipOnPermission(t, err, "listening for TURN server")
 
 	turnPacketSeen, turnPacketSeenDone := context.WithCancel(context.Background())
@@ -2709,7 +2710,7 @@ func TestAddressRewritePort(t *testing.T) {
 	require.False(t, ok)
 }
 
-func TestVNetGather(t *testing.T) { //nolint:cyclop
+func TestVNetGather(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	loggerFactory := logging.NewDefaultLoggerFactory()
@@ -2725,7 +2726,7 @@ func TestVNetGather(t *testing.T) { //nolint:cyclop
 		}()
 
 		_, localIPs, err := localInterfaces(a.net, a.interfaceFilter, a.hostIPFilter(), []NetworkType{NetworkTypeUDP4}, false)
-		require.Len(t, localIPs, 0)
+		require.Empty(t, localIPs)
 		require.NoError(t, err)
 	})
 
@@ -2774,7 +2775,7 @@ func TestVNetGather(t *testing.T) { //nolint:cyclop
 		}()
 
 		_, localAddrs, err := localInterfaces(agent.net, agent.interfaceFilter, agent.hostIPFilter(), []NetworkType{NetworkTypeUDP4}, false)
-		require.NotEqual(t, 0, len(localAddrs))
+		require.NotEmpty(t, localAddrs)
 		require.NoError(t, err)
 
 		ip := localAddrs[0].addr.AsSlice()
@@ -2947,7 +2948,7 @@ func TestVNetGatherWithInterfaceFilter(t *testing.T) {
 
 		_, localIPs, err := localInterfaces(agent.net, agent.interfaceFilter, agent.hostIPFilter(), []NetworkType{NetworkTypeUDP4}, false)
 		require.NoError(t, err)
-		require.Len(t, localIPs, 0)
+		require.Empty(t, localIPs)
 	})
 
 	t.Run("IPFilter should exclude the IP", func(t *testing.T) {
@@ -2964,7 +2965,7 @@ func TestVNetGatherWithInterfaceFilter(t *testing.T) {
 
 		_, localIPs, err := localInterfaces(agent.net, agent.interfaceFilter, agent.hostIPFilter(), []NetworkType{NetworkTypeUDP4}, false)
 		require.NoError(t, err)
-		require.Len(t, localIPs, 0)
+		require.Empty(t, localIPs)
 	})
 
 	t.Run("InterfaceFilter should not exclude the interface", func(t *testing.T) {
@@ -3171,7 +3172,7 @@ func (n *firewallNet) ListenUDP(network string, laddr *net.UDPAddr) (transport.U
 		laddr = &net.UDPAddr{IP: net.IPv4zero, Port: 0}
 	}
 
-	return net.ListenUDP(network, laddr) //nolint:wrapcheck
+	return net.ListenUDP(network, laddr)
 }
 
 func (n *firewallNet) ListenTCP(string, *net.TCPAddr) (transport.TCPListener, error) {
@@ -3192,7 +3193,7 @@ func (n *firewallNet) DialUDP(network string, laddr, raddr *net.UDPAddr) (transp
 		return nil, errFirewallBlocked
 	}
 
-	return net.DialUDP(network, laddr, raddr) //nolint:wrapcheck
+	return net.DialUDP(network, laddr, raddr)
 }
 
 func (n *firewallNet) DialTCP(network string, laddr, raddr *net.TCPAddr) (transport.TCPConn, error) {
@@ -3205,7 +3206,7 @@ func (n *firewallNet) DialTCP(network string, laddr, raddr *net.TCPAddr) (transp
 		return nil, errFirewallBlocked
 	}
 
-	return net.DialTCP(network, laddr, raddr) //nolint:wrapcheck
+	return net.DialTCP(network, laddr, raddr)
 }
 
 func (n *firewallNet) ResolveIPAddr(network, address string) (*net.IPAddr, error) {
@@ -3366,7 +3367,7 @@ func gatherAndCollectCandidates(t *testing.T, agent *Agent, options ...GatherOpt
 	return out
 }
 
-func TestTransportFilteringRelayMatrix(t *testing.T) { // nolint:cyclop
+func TestTransportFilteringRelayMatrix(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	type testCase struct {
@@ -3444,13 +3445,13 @@ func TestTransportFilteringRelayMatrix(t *testing.T) { // nolint:cyclop
 
 			require.GreaterOrEqual(t, int(factoryCalls.Load()), tc.expectFactoryMinCalls)
 			if tc.expectRelayCandidate {
-				require.Greater(t, relayCandidates, 0)
+				require.Positive(t, relayCandidates)
 			} else {
 				require.Equal(t, 0, relayCandidates)
 			}
 
 			_, _, _, dialTCP := netFW.counts()
-			if effectiveURLProtoType(*url) == stun.ProtoTypeTCP { // nolint:nestif
+			if effectiveURLProtoType(*url) == stun.ProtoTypeTCP {
 				tcpAllowedByOption := len(tc.turnAllowed) == 0
 				if !tcpAllowedByOption {
 					for _, nt := range tc.turnAllowed {
@@ -3463,7 +3464,7 @@ func TestTransportFilteringRelayMatrix(t *testing.T) { // nolint:cyclop
 				}
 
 				if tcpAllowedByOption {
-					require.Greater(t, proxyDialer.count()+dialTCP, 0, "expected TURN/TCP dial attempt")
+					require.Positive(t, proxyDialer.count()+dialTCP, "expected TURN/TCP dial attempt")
 				} else {
 					require.Equal(t, 0, proxyDialer.count()+dialTCP, "unexpected TURN/TCP dial attempt")
 				}
@@ -3475,7 +3476,7 @@ func TestTransportFilteringRelayMatrix(t *testing.T) { // nolint:cyclop
 func TestTransportFilteringSrflxMatrix(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
-	serverListener, err := net.ListenPacket("udp4", localhostIPStr+":0") // nolint: noctx
+	serverListener, err := net.ListenPacket("udp4", localhostIPStr+":0")
 	require.NoError(t, err)
 	serverPort := portFromAddr(t, serverListener.LocalAddr())
 	defer func() {
@@ -3527,7 +3528,7 @@ func TestTransportFilteringSrflxMatrix(t *testing.T) {
 			}
 
 			if tc.expectSrflx {
-				require.Greater(t, srflxCandidates, 0)
+				require.Positive(t, srflxCandidates)
 			} else {
 				require.Equal(t, 0, srflxCandidates)
 			}
@@ -3590,13 +3591,13 @@ func TestTransportFilteringHostMatrix(t *testing.T) {
 			}
 
 			if tc.expectHost {
-				require.Greater(t, hostCandidates, 0)
+				require.Positive(t, hostCandidates)
 			} else {
 				require.Equal(t, 0, hostCandidates)
 			}
 
 			if tc.expectTCP {
-				require.Greater(t, tcpHosts, 0)
+				require.Positive(t, tcpHosts)
 			}
 		})
 	}
@@ -3645,7 +3646,7 @@ func TestTransportFilteringRelayTCPOnlyFirewallUDPRelayConfigTURNTCP(t *testing.
 		relayCandidates++
 		require.True(t, c.NetworkType().IsUDP())
 	}
-	require.Greater(t, relayCandidates, 0)
+	require.Positive(t, relayCandidates)
 }
 
 func mustGatherConfigForAgent(tb testing.TB, agent *Agent, options ...GatherOption) *gatherConfig {

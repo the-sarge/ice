@@ -18,7 +18,7 @@ func TestTCPType(t *testing.T) {
 	require.Equal(t, TCPTypeSimultaneousOpen, NewTCPType("so"))
 	require.Equal(t, TCPTypeUnspecified, NewTCPType("something else"))
 
-	require.Equal(t, "", TCPTypeUnspecified.String())
+	require.Empty(t, TCPTypeUnspecified.String())
 	require.Equal(t, "active", TCPTypeActive.String())
 	require.Equal(t, "passive", TCPTypePassive.String())
 	require.Equal(t, "so", TCPTypeSimultaneousOpen.String())

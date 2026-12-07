@@ -35,7 +35,7 @@ func TestConnectionStateNotifier(t *testing.T) {
 			}
 			select {
 			case <-updates:
-				t.Errorf("received more updates than expected") // nolint
+				t.Errorf("received more updates than expected")
 			case <-time.After(1 * time.Second):
 			}
 			close(done)
@@ -59,7 +59,7 @@ func TestConnectionStateNotifier(t *testing.T) {
 			}
 			select {
 			case <-updates:
-				t.Errorf("received more updates than expected") // nolint
+				t.Errorf("received more updates than expected")
 			case <-time.After(1 * time.Second):
 			}
 			close(done)
@@ -115,7 +115,7 @@ func TestHandlerNotifier_Close_AlreadyClosed(t *testing.T) {
 
 	// sanity: no enqueues should start after close.
 	require.False(t, notifier.running)
-	require.Zero(t, len(notifier.queue))
+	require.Empty(t, notifier.queue)
 }
 
 func TestHandlerNotifier_EnqueueConnectionState_AfterClose(t *testing.T) {

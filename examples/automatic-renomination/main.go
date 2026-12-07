@@ -11,20 +11,22 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"time"
 
-	"github.com/pion/ice/v5"
 	"github.com/pion/logging"
+
+	"github.com/pion/ice/v5"
 )
 
 const (
 	rttNotAvailable = "N/A"
 )
 
-//nolint:gochecknoglobals
 var (
 	isControlling                 bool
 	iceAgent                      *ice.Agent
@@ -76,14 +78,14 @@ func remoteCandidate(_ http.ResponseWriter, r *http.Request) {
 		panic(err)
 	}
 
-	if err := iceAgent.AddRemoteCandidate(c); err != nil { //nolint:contextcheck
+	if err := iceAgent.AddRemoteCandidate(c); err != nil {
 		panic(err)
 	}
 
 	fmt.Printf("Added remote candidate: %s\n", c)
 }
 
-func main() { //nolint:cyclop,maintidx
+func main() {
 	var (
 		err  error
 		conn *ice.Conn
@@ -110,7 +112,7 @@ func main() { //nolint:cyclop,maintidx
 	http.HandleFunc("/remoteAuth", remoteAuth)
 	http.HandleFunc("/remoteCandidate", remoteCandidate)
 	go func() {
-		if err = http.ListenAndServe(fmt.Sprintf("%s:%d", localHTTPAddr, localHTTPPort), nil); err != nil { //nolint:gosec
+		if err = http.ListenAndServe(fmt.Sprintf("%s:%d", localHTTPAddr, localHTTPPort), nil); err != nil { //nolint:gosec // local example signaling server
 			panic(err)
 		}
 	}()
@@ -165,7 +167,7 @@ func main() { //nolint:cyclop,maintidx
 
 		fmt.Printf("Local candidate: %s\n", c)
 
-		_, err = http.PostForm(fmt.Sprintf("http://%s:%d/remoteCandidate", remoteHTTPAddr, remoteHTTPPort), //nolint
+		_, err = http.PostForm("http://"+net.JoinHostPort(remoteHTTPAddr, strconv.Itoa(remoteHTTPPort))+"/remoteCandidate", //nolint:bodyclose,noctx // local example signaling request
 			url.Values{
 				"candidate": {c.Marshal()},
 			})
@@ -208,7 +210,7 @@ func main() { //nolint:cyclop,maintidx
 		panic(err)
 	}
 
-	_, err = http.PostForm(fmt.Sprintf("http://%s:%d/remoteAuth", remoteHTTPAddr, remoteHTTPPort), //nolint
+	_, err = http.PostForm("http://"+net.JoinHostPort(remoteHTTPAddr, strconv.Itoa(remoteHTTPPort))+"/remoteAuth", //nolint:bodyclose,noctx // local example signaling request
 		url.Values{
 			"ufrag": {localUfrag},
 			"pwd":   {localPwd},

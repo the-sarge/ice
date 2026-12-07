@@ -40,7 +40,7 @@ type sharedPacketConn struct {
 	underlying muxedPacketConn
 	refs       *atomic.Int32
 
-	ctx       context.Context //nolint:containedctx
+	ctx       context.Context
 	cancel    context.CancelFunc
 	closeOnce sync.Once
 

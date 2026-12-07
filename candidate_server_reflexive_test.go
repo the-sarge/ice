@@ -22,7 +22,7 @@ func TestServerReflexiveOnlyConnection(t *testing.T) {
 	// Limit runtime in case of deadlocks
 	defer test.TimeOut(time.Second * 30).Stop()
 
-	serverListener, err := net.ListenPacket("udp4", localhostIPStr+":0") // nolint: noctx
+	serverListener, err := net.ListenPacket("udp4", localhostIPStr+":0")
 	require.NoError(t, err)
 	serverPort := portFromAddr(t, serverListener.LocalAddr())
 

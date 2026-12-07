@@ -26,7 +26,7 @@ func TestRelayOnlyConnection(t *testing.T) {
 
 	defer test.CheckRoutines(t)()
 
-	serverListener, err := net.ListenPacket("udp", localhostIPStr+":0") // nolint: noctx
+	serverListener, err := net.ListenPacket("udp", localhostIPStr+":0")
 	require.NoError(t, err)
 	serverPort := portFromAddr(t, serverListener.LocalAddr())
 

@@ -98,7 +98,6 @@ func multicastDNSIPFamilies(networkTypes []NetworkType) (useIPv4, useIPv6 bool) 
 	return useIPv4, useIPv6
 }
 
-//nolint:cyclop
 func createMulticastDNS(
 	netTransport transport.Net,
 	networkTypes []NetworkType,
@@ -166,7 +165,7 @@ func createMulticastDNS(
 	if mdns4Err != nil && mdns6Err != nil {
 		// If ICE fails to start MulticastDNS server just warn the user and continue
 		log.Errorf("Failed to enable mDNS, continuing in mDNS disabled mode")
-		//nolint:nilerr
+
 		return nil, MulticastDNSModeDisabled, nil
 	}
 	var ifcs []net.Interface

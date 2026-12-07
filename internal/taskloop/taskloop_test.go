@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRunReturnsErrClosedWhenLoopClosing(t *testing.T) {
@@ -44,7 +45,7 @@ func TestRunReturnsErrClosedWhenLoopClosing(t *testing.T) {
 
 	select {
 	case err := <-errCh:
-		assert.ErrorIs(t, err, ErrClosed)
+		require.ErrorIs(t, err, ErrClosed)
 	case <-time.After(time.Second):
 		assert.Fail(t, "Run did not return after loop close")
 	}

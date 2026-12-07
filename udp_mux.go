@@ -597,7 +597,7 @@ func (m *UDPMuxDefault) readFromUDPConn(
 	return
 }
 
-func (m *UDPMuxDefault) connWorker() { //nolint:cyclop
+func (m *UDPMuxDefault) connWorker() {
 	logger := m.params.Logger
 
 	defer func() {

@@ -6,10 +6,12 @@
 package ice
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -19,13 +21,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/ice/v5/internal/fakenet"
 	"github.com/pion/logging"
 	"github.com/pion/stun/v5"
 	"github.com/pion/transport/v5"
 	"github.com/pion/transport/v5/test"
 	"github.com/pion/transport/v5/vnet"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pion/ice/v5/internal/fakenet"
 )
 
 const (
@@ -87,15 +90,17 @@ func TestUDPMux(t *testing.T) {
 			require.NotNil(t, udpMux.LocalAddr(), "udpMux.LocalAddr() is nil")
 
 			wg := sync.WaitGroup{}
+			var muxErr error
 
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				testMuxConnection(t, udpMux, muxNet, subTest, "ufrag1")
+				muxErr = testMuxConnection(udpMux, muxNet, subTest, "ufrag1")
 			}()
-			testMuxConnection(t, udpMux, muxNet, subTest, "ufrag2")
+			require.NoError(t, testMuxConnection(udpMux, muxNet, subTest, "ufrag2"))
 
 			wg.Wait()
+			require.NoError(t, muxErr)
 
 			require.NoError(t, udpMux.Close())
 
@@ -143,57 +148,68 @@ func TestUDPMuxOnUnhandledPacket(t *testing.T) {
 	defer func() { _ = remote.Close() }()
 
 	payload := []byte("unroutable packet")
-	_, err = remote.WriteToUDP(payload, mux.LocalAddr().(*net.UDPAddr)) //nolint:forcetypeassert
+	_, err = remote.WriteToUDP(payload, mux.LocalAddr().(*net.UDPAddr))
 	require.NoError(t, err)
 
 	select {
 	case packet := <-dropped:
 		require.Equal(t, payload, packet.data)
-		require.Equal(t, remote.LocalAddr().(*net.UDPAddr).AddrPort(), packet.addr) //nolint:forcetypeassert
+		require.Equal(t, remote.LocalAddr().(*net.UDPAddr).AddrPort(), packet.addr)
 	case <-time.After(time.Second):
 		require.FailNow(t, "OnUnhandledPacket was not called")
 	}
 }
 
-func testMuxConnection(t *testing.T, udpMux *UDPMuxDefault, networkNet transport.Net, testCase udpMuxTestCase, ufrag string) {
-	t.Helper()
-
+func testMuxConnection(udpMux *UDPMuxDefault, networkNet transport.Net, testCase udpMuxTestCase, ufrag string) error {
 	pktConn, err := udpMux.GetConn(ufrag, udpMux.LocalAddr())
-	require.NoError(t, err, "error retrieving muxed connection for ufrag")
+	if err != nil {
+		return fmt.Errorf("error retrieving muxed connection for ufrag %s: %w", ufrag, err)
+	}
 	defer func() {
 		_ = pktConn.Close()
 	}()
 
 	addr, ok := pktConn.LocalAddr().(*net.UDPAddr)
-	require.True(t, ok, "pktConn.LocalAddr() is not a net.UDPAddr")
+	if !ok {
+		return fmt.Errorf("pktConn.LocalAddr() %T is not *net.UDPAddr", pktConn.LocalAddr())
+	}
 	addr = &net.UDPAddr{IP: testCase.connectIP, Port: addr.Port}
 	remoteConn, err := networkNet.DialUDP(testCase.network, &net.UDPAddr{IP: testCase.connectIP}, addr)
-	require.NoError(t, err, "error dialing test UDP connection")
-	defer remoteConn.Close() //nolint:errcheck
+	if err != nil {
+		return fmt.Errorf("error dialing test UDP connection: %w", err)
+	}
+	defer remoteConn.Close()
 
-	testMuxConnectionPair(t, pktConn, remoteConn, ufrag)
+	return testMuxConnectionPair(pktConn, remoteConn, ufrag)
 }
 
-func testMuxConnectionPair(t *testing.T, pktConn net.PacketConn, remoteConn transport.UDPConn, ufrag string) {
-	t.Helper()
-
+func testMuxConnectionPair(pktConn net.PacketConn, remoteConn transport.UDPConn, ufrag string) error {
 	deadline := time.Now().Add(5 * time.Second)
-	require.NoError(t, pktConn.SetReadDeadline(deadline))
-	require.NoError(t, remoteConn.SetReadDeadline(deadline))
+	if err := pktConn.SetReadDeadline(deadline); err != nil {
+		return err
+	}
+	if err := remoteConn.SetReadDeadline(deadline); err != nil {
+		return err
+	}
 
 	// Write out to establish connection
 	msg := stun.New()
 	msg.Type = stun.MessageType{Method: stun.MethodBinding, Class: stun.ClassRequest}
 	msg.Add(stun.AttrUsername, []byte(ufrag+":otherufrag"))
 	msg.Encode()
-	_, err := pktConn.WriteTo(msg.Raw, remoteConn.LocalAddr())
-	require.NoError(t, err)
+	if _, err := pktConn.WriteTo(msg.Raw, remoteConn.LocalAddr()); err != nil {
+		return err
+	}
 
 	// Ensure received
 	buf := make([]byte, receiveMTU)
 	n, err := remoteConn.Read(buf)
-	require.NoError(t, err)
-	require.Equal(t, msg.Raw, buf[:n])
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(msg.Raw, buf[:n]) {
+		return fmt.Errorf("unexpected STUN payload: got %d bytes, want %d", n, len(msg.Raw))
+	}
 
 	// Complete each round trip before sending the next packet..
 	targetSize := 1 * 1024 * 1024
@@ -205,40 +221,61 @@ func testMuxConnectionPair(t *testing.T, pktConn net.PacketConn, remoteConn tran
 		// Byte 0-4: sequence
 		// Bytes 4-36: sha256 checksum
 		// Bytes2 36-mtu: random data
-		_, err := rand.Read(buf[36:])
-		require.NoError(t, err)
+		if _, err := rand.Read(buf[36:]); err != nil {
+			return err
+		}
 		h := sha256.Sum256(buf[36:])
 		copy(buf[4:36], h[:])
-		binary.LittleEndian.PutUint32(buf[0:4], uint32(sequence)) //nolint:gosec // G115
+		binary.LittleEndian.PutUint32(buf[0:4], uint32(sequence))
 
-		_, err = remoteConn.Write(buf)
-		require.NoError(t, err)
+		if _, err = remoteConn.Write(buf); err != nil {
+			return err
+		}
 
 		n, _, err := pktConn.ReadFrom(readBuf)
-		require.NoError(t, err)
-		require.Equal(t, receiveMTU, n)
-		verifyPacket(t, readBuf[:n], uint32(sequence)) //nolint:gosec // G115
+		if err != nil {
+			return err
+		}
+		if n != receiveMTU {
+			return fmt.Errorf("unexpected read length %d, want %d", n, receiveMTU)
+		}
+		if err := verifyPacket(readBuf[:n], uint32(sequence)); err != nil {
+			return err
+		}
 
-		_, err = pktConn.WriteTo(readBuf[:n], remoteConn.LocalAddr())
-		require.NoError(t, err)
+		if _, err = pktConn.WriteTo(readBuf[:n], remoteConn.LocalAddr()); err != nil {
+			return err
+		}
 
 		n, err = remoteConn.Read(readBuf)
-		require.NoError(t, err)
-		require.Equal(t, receiveMTU, n)
-		verifyPacket(t, readBuf[:n], uint32(sequence)) //nolint:gosec // G115
+		if err != nil {
+			return err
+		}
+		if n != receiveMTU {
+			return fmt.Errorf("unexpected echo read length %d, want %d", n, receiveMTU)
+		}
+		if err := verifyPacket(readBuf[:n], uint32(sequence)); err != nil {
+			return err
+		}
 
 		written += len(buf)
 		sequence++
 	}
+
+	return nil
 }
 
-func verifyPacket(t *testing.T, b []byte, nextSeq uint32) {
-	t.Helper()
-
+func verifyPacket(b []byte, nextSeq uint32) error {
 	readSeq := binary.LittleEndian.Uint32(b[0:4])
-	require.Equal(t, nextSeq, readSeq)
+	if nextSeq != readSeq {
+		return fmt.Errorf("unexpected sequence %d, want %d", readSeq, nextSeq)
+	}
 	h := sha256.Sum256(b[36:])
-	require.Equal(t, h[:], b[4:36])
+	if !bytes.Equal(h[:], b[4:36]) {
+		return fmt.Errorf("sha256 checksum mismatch for sequence %d", nextSeq)
+	}
+
+	return nil
 }
 
 func TestUDPMux_Agent_Restart(t *testing.T) {
@@ -545,7 +582,7 @@ func TestUDPMuxedConn_writePacket_NotifyDefaultBranch(t *testing.T) {
 	require.NotNil(t, conn.bufTail)
 
 	// channel still full => no send happened (default path executed)
-	require.Equal(t, 1, len(conn.notify))
+	require.Len(t, conn.notify, 1)
 }
 
 func TestNewUDPMuxDefault_LocalAddrNotUDPAddr(t *testing.T) {

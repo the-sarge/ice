@@ -18,8 +18,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	stunx "github.com/pion/ice/v5/internal/stun"
-	"github.com/pion/ice/v5/internal/taskloop"
 	"github.com/pion/logging"
 	"github.com/pion/mdns/v2"
 	"github.com/pion/stun/v5"
@@ -29,6 +27,9 @@ import (
 	"github.com/pion/transport/v5/vnet"
 	"github.com/pion/turn/v6"
 	"golang.org/x/net/proxy"
+
+	stunx "github.com/pion/ice/v5/internal/stun"
+	"github.com/pion/ice/v5/internal/taskloop"
 )
 
 type bindingRequest struct {
@@ -184,8 +185,6 @@ type Agent struct {
 }
 
 // NewAgent creates a new Agent.
-//
-//nolint:gocognit,cyclop
 func NewAgent(opts ...AgentOption) (*Agent, error) {
 	mDNSName, err := generateMulticastDNSName()
 	if err != nil {
@@ -406,7 +405,7 @@ func (a *Agent) startConnectivityChecks(isControlling bool, remoteUfrag, remoteP
 		return ErrMultipleStart
 	default:
 	}
-	if err := a.SetRemoteCredentials(remoteUfrag, remotePwd); err != nil { //nolint:contextcheck
+	if err := a.SetRemoteCredentials(remoteUfrag, remotePwd); err != nil {
 		return err
 	}
 
@@ -422,11 +421,11 @@ func (a *Agent) startConnectivityChecks(isControlling bool, remoteUfrag, remoteP
 		a.updateConnectionState(ConnectionStateChecking)
 
 		a.requestConnectivityCheck()
-		go a.connectivityChecks() //nolint:contextcheck
+		go a.connectivityChecks()
 	})
 }
 
-func (a *Agent) connectivityChecks() { //nolint:cyclop
+func (a *Agent) connectivityChecks() {
 	lastConnectionState := ConnectionState(0)
 	checkingDuration := time.Time{}
 	checkingTimeout := a.initialCheckingTimeout()
@@ -889,7 +888,6 @@ func (a *Agent) AddRemoteCandidate(cand Candidate) error {
 			if generation != a.remoteCandidateGeneration.Load() {
 				return
 			}
-			// nolint: contextcheck
 			a.addRemoteCandidate(cand)
 		}); err != nil {
 			a.log.Warnf("Failed to add remote candidate %s: %v", cand.Address(), err)
@@ -938,7 +936,6 @@ func (a *Agent) addResolvedCandidate(cand Candidate, resolved netip.Addr, genera
 			return
 		}
 
-		// nolint: contextcheck
 		a.addRemoteCandidate(cand)
 	}); err != nil {
 		a.log.Warnf("Failed to add mDNS candidate %s: %v", cand.Address(), err)
@@ -1212,7 +1209,7 @@ func (a *Agent) replaceRedundantPeerReflexiveCandidates(set []Candidate, cand Ca
 
 // addRemoteCandidate assumes you are holding the lock (must be execute using a.run).
 // Returns true when the candidate is accepted (including duplicates).
-func (a *Agent) addRemoteCandidate(cand Candidate) bool { //nolint:cyclop
+func (a *Agent) addRemoteCandidate(cand Candidate) bool {
 	if !a.shouldAcceptRemoteCandidate(cand) {
 		return false
 	}
@@ -1774,7 +1771,7 @@ func (a *Agent) handleRoleConflict(msg *stun.Message, local, remote Candidate, r
 }
 
 // handleInbound processes STUN traffic from a remote candidate.
-func (a *Agent) handleInbound(msg *stun.Message, local Candidate, remote netip.AddrPort) { //nolint:cyclop
+func (a *Agent) handleInbound(msg *stun.Message, local Candidate, remote netip.AddrPort) {
 	if msg == nil || local == nil {
 		return
 	}
@@ -1848,7 +1845,6 @@ func (a *Agent) handleInboundResponse(
 	return true
 }
 
-//nolint:cyclop
 func (a *Agent) handleInboundRequest(
 	remoteCandidate, local Candidate, remote netip.AddrPort, msg *stun.Message,
 ) (remoteCand Candidate, ok bool) {
@@ -1938,7 +1934,6 @@ func (a *Agent) handleInboundRequest(
 	return remoteCandidate, true
 }
 
-//nolint:cyclop
 func (a *Agent) handleInboundErrorResponse(
 	remoteCandidate, local Candidate, remote netip.AddrPort, msg *stun.Message,
 ) bool {
@@ -2041,7 +2036,7 @@ func (a *Agent) validateNonSTUNTraffic(local Candidate, remote netip.AddrPort) (
 func (a *Agent) GetSelectedCandidatePair() (*CandidatePair, error) {
 	selectedPair := a.getSelectedPair()
 	if selectedPair == nil {
-		return nil, nil //nolint:nilnil
+		return nil, nil //nolint:nilnil // documented API returns nil, nil when no pair is selected
 	}
 
 	local, err := selectedPair.Local.copy()
@@ -2258,7 +2253,7 @@ func (a *Agent) sendNominationRequest(pair *CandidatePair, nominationValue uint3
 // - Candidate types (host > srflx > relay)
 // - RTT (lower is better)
 // - Connection stability.
-func (a *Agent) evaluateCandidatePairQuality(pair *CandidatePair) float64 { //nolint:cyclop
+func (a *Agent) evaluateCandidatePairQuality(pair *CandidatePair) float64 {
 	if pair == nil || pair.state != CandidatePairStateSucceeded {
 		return 0
 	}
@@ -2312,7 +2307,7 @@ func (a *Agent) evaluateCandidatePairQuality(pair *CandidatePair) float64 { //no
 // shouldRenominate determines if automatic renomination should occur.
 // It compares the current selected pair with a candidate pair and decides
 // if switching would provide significant benefit.
-func (a *Agent) shouldRenominate(current, candidate *CandidatePair) bool { //nolint:cyclop
+func (a *Agent) shouldRenominate(current, candidate *CandidatePair) bool {
 	if current == nil || candidate == nil || current.equal(candidate) || candidate.state != CandidatePairStateSucceeded {
 		return false
 	}

@@ -53,7 +53,7 @@ func TestCandidatePairEquality(t *testing.T) {
 
 func TestNilCandidatePairString(t *testing.T) {
 	var nilCandidatePair *CandidatePair
-	require.Equal(t, nilCandidatePair.String(), "")
+	require.Empty(t, nilCandidatePair.String())
 }
 
 func TestCandidatePairState_String(t *testing.T) {

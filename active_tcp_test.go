@@ -228,7 +228,7 @@ func TestActiveTCP_Respect_NetworkTypes(t *testing.T) {
 	defer test.CheckRoutines(t)()
 	defer test.TimeOut(time.Second * 5).Stop()
 
-	tcpListener, err := net.Listen("tcp", "127.0.0.1:0") // nolint: noctx
+	tcpListener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	_, port, err := net.SplitHostPort(tcpListener.Addr().String())
@@ -242,7 +242,9 @@ func TestActiveTCP_Respect_NetworkTypes(t *testing.T) {
 				return
 			}
 
-			require.NoError(t, conn.Close())
+			if closeErr := conn.Close(); closeErr != nil {
+				t.Errorf("failed to close accepted TCP connection: %v", closeErr)
+			}
 			atomic.AddUint64(&incomingTCPCount, ^uint64(0))
 		}
 	}()
@@ -306,7 +308,7 @@ func TestNewActiveTCPConn_LocalAddrError_EarlyReturn(t *testing.T) {
 func TestActiveTCPConn_ReadLoop_BufferWriteError(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
-	tcpListener, err := net.Listen("tcp", "127.0.0.1:0") // nolint: noctx
+	tcpListener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { _ = tcpListener.Close() }()
 
@@ -333,7 +335,7 @@ func TestActiveTCPConn_ReadLoop_BufferWriteError(t *testing.T) {
 func TestActiveTCPConn_WriteLoop_WriteStreamingError(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
-	tcpListener, err := net.Listen("tcp", "127.0.0.1:0") // nolint: noctx
+	tcpListener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { _ = tcpListener.Close() }()
 
@@ -376,7 +378,7 @@ func TestActiveTCPConn_LocalAddr_DefaultWhenUnset(t *testing.T) {
 	require.True(t, ok, "LocalAddr() should return *net.TCPAddr")
 	require.Nil(t, ta.IP, "fallback *net.TCPAddr should be zero value (nil IP)")
 	require.Equal(t, 0, ta.Port, "fallback *net.TCPAddr should be zero value (port 0)")
-	require.Equal(t, "", ta.Zone, "fallback *net.TCPAddr should be zero value (empty zone)")
+	require.Empty(t, ta.Zone, "fallback *net.TCPAddr should be zero value (empty zone)")
 }
 
 func TestActiveTCPConn_SetDeadlines_ReturnEOF(t *testing.T) {
@@ -402,7 +404,7 @@ func TestActiveTCPConn_SetDeadlines_ReturnEOF(t *testing.T) {
 func TestActiveTCPConn_SetDeadlines_WhenConnected(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0") // nolint: noctx
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Skipf("tcp listen not permitted in this environment: %v", err)
 	}
@@ -457,7 +459,7 @@ func TestActiveTCPCandidateDoesNotPairWithUnrelatedRemote(t *testing.T) {
 
 	var passives []Candidate
 	for range 2 {
-		listener, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		defer func() { _ = listener.Close() }()
 		_, port, _, err := parseAddr(listener.Addr())
@@ -492,7 +494,7 @@ func TestActiveTCPCandidateDoesNotPairWithUnrelatedRemote(t *testing.T) {
 			var pairs []*CandidatePair
 			require.NoError(t, agent.loop.Run(t.Context(), func(context.Context) {
 				for _, remote := range remotes {
-					agent.addRemoteCandidate(remote) //nolint:contextcheck
+					agent.addRemoteCandidate(remote)
 				}
 				pairs = append(pairs, agent.checklist...)
 			}))
@@ -521,7 +523,7 @@ func TestActiveTCPCandidateMarksLinkLocalAsLocationTracked(t *testing.T) {
 	linkLocalCount := 0
 	untrackedLinkLocalCount := 0
 	require.NoError(t, agent.loop.Run(t.Context(), func(context.Context) {
-		agent.addRemoteCandidate(remote) //nolint:contextcheck
+		agent.addRemoteCandidate(remote)
 		for _, candidate := range agent.localCandidates[NetworkTypeTCP6] {
 			if !candidate.addrPort().Addr().IsLinkLocalUnicast() {
 				continue

@@ -53,7 +53,7 @@ func (a *Agent) StartDial(remoteUfrag, remotePwd string) (*Conn, error) {
 
 // Dial blocks until at least one ice candidate pair has successfully connected.
 func (a *Agent) Dial(ctx context.Context, remoteUfrag, remotePwd string) (*Conn, error) {
-	conn, err := a.StartDial(remoteUfrag, remotePwd) //nolint:contextcheck
+	conn, err := a.StartDial(remoteUfrag, remotePwd)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (a *Agent) StartAccept(remoteUfrag, remotePwd string) (*Conn, error) {
 
 // Accept blocks until at least one ice candidate pair has successfully connected.
 func (a *Agent) Accept(ctx context.Context, remoteUfrag, remotePwd string) (*Conn, error) {
-	conn, err := a.StartAccept(remoteUfrag, remotePwd) //nolint:contextcheck
+	conn, err := a.StartAccept(remoteUfrag, remotePwd)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (a *Agent) startConnect(isControlling bool, remoteUfrag, remotePwd string) 
 	if err != nil {
 		return nil, err
 	}
-	err = a.startConnectivityChecks(isControlling, remoteUfrag, remotePwd) //nolint:contextcheck
+	err = a.startConnectivityChecks(isControlling, remoteUfrag, remotePwd)
 	if err != nil {
 		return nil, err
 	}

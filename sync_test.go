@@ -188,7 +188,7 @@ func TestAgentCloseAbortsBlockedUDPMuxSrflxGatherWrite(t *testing.T) {
 	})
 }
 
-func TestAgentCloseDoesNotAbortOtherAgentUDPMuxSrflxGatherWrite(t *testing.T) { //nolint:cyclop
+func TestAgentCloseDoesNotAbortOtherAgentUDPMuxSrflxGatherWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		udpConn := newDeadlineBlockingPacketConn()
 		udpMux, err := NewUniversalUDPMuxDefault(UniversalUDPMuxParams{UDPConn: udpConn})
@@ -263,7 +263,7 @@ func TestAgentCloseDoesNotAbortOtherAgentUDPMuxSrflxGatherWrite(t *testing.T) { 
 	})
 }
 
-func TestAgentCloseClearsSharedUDPMuxAbortDeadlineForOtherAgent(t *testing.T) { //nolint:cyclop
+func TestAgentCloseClearsSharedUDPMuxAbortDeadlineForOtherAgent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		udpConn := newBlockingDeadlinePacketConn()
 		udpMux, err := NewUDPMuxDefault(UDPMuxParams{UDPConn: udpConn})

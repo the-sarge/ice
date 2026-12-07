@@ -10,7 +10,6 @@ import (
 
 const (
 	// These preference values come from libwebrtc
-	//nolint:lll
 	// https://source.chromium.org/chromium/chromium/src/+/main:third_party/webrtc/p2p/base/p2p_constants.h;l=126;drc=bf712ec1a13783224debb691ba88ad5c15b93194
 	preferenceRelayTLS  = 0
 	preferenceRelayTCP  = 1

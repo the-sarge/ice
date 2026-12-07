@@ -10,7 +10,7 @@ import (
 )
 
 // PriorityAttr represents PRIORITY attribute.
-type PriorityAttr uint32
+type PriorityAttr uint32 //nolint:recvcheck // stun.Setter uses value receiver; stun.Getter requires pointer receiver
 
 const prioritySize = 4 // 32 bit
 

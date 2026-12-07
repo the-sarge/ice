@@ -14,11 +14,11 @@ import (
 	"os"
 	"time"
 
-	"github.com/pion/ice/v5"
 	"github.com/pion/randutil"
+
+	"github.com/pion/ice/v5"
 )
 
-//nolint:gochecknoglobals
 var (
 	isControlling                 bool
 	iceAgent                      *ice.Agent
@@ -48,13 +48,13 @@ func remoteCandidate(_ http.ResponseWriter, r *http.Request) {
 	}
 
 	if c != nil {
-		if err := iceAgent.AddRemoteCandidate(c); err != nil { //nolint:contextcheck
+		if err := iceAgent.AddRemoteCandidate(c); err != nil {
 			panic(err)
 		}
 	}
 }
 
-func main() { //nolint
+func main() {
 	var (
 		err  error
 		conn *ice.Conn
@@ -80,7 +80,7 @@ func main() { //nolint
 	http.HandleFunc("/remoteAuth", remoteAuth)
 	http.HandleFunc("/remoteCandidate", remoteCandidate)
 	go func() {
-		if err = http.ListenAndServe(fmt.Sprintf(":%d", localHTTPPort), nil); err != nil { //nolint:gosec
+		if err = http.ListenAndServe(fmt.Sprintf(":%d", localHTTPPort), nil); err != nil { //nolint:gosec // local example signaling server
 			panic(err)
 		}
 	}()
@@ -101,7 +101,7 @@ func main() { //nolint
 			return
 		}
 
-		_, err = http.PostForm(fmt.Sprintf("http://localhost:%d/remoteCandidate", remoteHTTPPort), //nolint
+		_, err = http.PostForm(fmt.Sprintf("http://localhost:%d/remoteCandidate", remoteHTTPPort), //nolint:bodyclose,noctx // local example signaling request
 			url.Values{
 				"candidate": {c.Marshal()},
 			})
@@ -129,7 +129,7 @@ func main() { //nolint
 		panic(err)
 	}
 
-	_, err = http.PostForm(fmt.Sprintf("http://localhost:%d/remoteAuth", remoteHTTPPort), //nolint
+	_, err = http.PostForm(fmt.Sprintf("http://localhost:%d/remoteAuth", remoteHTTPPort), //nolint:bodyclose,noctx // local example signaling request
 		url.Values{
 			"ufrag": {localUfrag},
 			"pwd":   {localPwd},

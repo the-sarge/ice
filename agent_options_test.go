@@ -29,16 +29,16 @@ func testBooleanOption(t *testing.T, test booleanOptionTest, optionName string) 
 
 	t.Run("enables "+optionName, func(t *testing.T) {
 		agent, err := NewAgent(test.optionFunc())
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.True(t, test.getValue(agent))
 	})
 
 	t.Run("default is false", func(t *testing.T) {
 		agent, err := NewAgent()
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.False(t, test.getValue(agent))
 	})
@@ -69,7 +69,7 @@ func TestWithLite(t *testing.T) {
 	t.Run("enables lite with host candidates", func(t *testing.T) {
 		agent, err := NewAgent(WithICELite(true))
 		require.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		defer agent.Close()
 
 		assert.True(t, agent.lite)
 	})
@@ -77,7 +77,7 @@ func TestWithLite(t *testing.T) {
 	t.Run("default is not lite", func(t *testing.T) {
 		agent, err := NewAgent()
 		require.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		defer agent.Close()
 
 		assert.False(t, agent.lite)
 	})
@@ -85,9 +85,9 @@ func TestWithLite(t *testing.T) {
 	t.Run("errors when candidate types include non-host", func(t *testing.T) {
 		agent, err := NewAgent(WithICELite(true))
 		require.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		defer agent.Close()
 		require.NoError(t, agent.OnCandidate(func(Candidate) {}))
-		assert.ErrorIs(t, agent.Gather(), ErrLiteUsingNonHostCandidates)
+		require.ErrorIs(t, agent.Gather(), ErrLiteUsingNonHostCandidates)
 	})
 }
 
@@ -125,7 +125,7 @@ func TestWithPortRange(t *testing.T) {
 func TestWithTimeoutOptions(t *testing.T) {
 	agent, err := NewAgent(WithDisconnectedTimeout(10*time.Second), WithFailedTimeout(20*time.Second), WithKeepaliveInterval(3*time.Second), WithCheckInterval(150*time.Millisecond))
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	assert.Equal(t, 10*time.Second, agent.disconnectedTimeout)
 	assert.Equal(t, 20*time.Second, agent.failedTimeout)
@@ -254,7 +254,7 @@ func TestICELiteDisconnectedTimeoutDefault(t *testing.T) {
 func TestWithAcceptanceWaitOptions(t *testing.T) {
 	agent, err := NewAgent(WithHostAcceptanceMinWait(1*time.Second), WithSrflxAcceptanceMinWait(2*time.Second), WithPrflxAcceptanceMinWait(3*time.Second), WithRelayAcceptanceMinWait(4*time.Second))
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	assert.Equal(t, 1*time.Second, agent.hostAcceptanceMinWait)
 	assert.Equal(t, 2*time.Second, agent.srflxAcceptanceMinWait)
@@ -265,7 +265,7 @@ func TestWithAcceptanceWaitOptions(t *testing.T) {
 func TestWithSTUNGatherTimeout(t *testing.T) {
 	agent, err := NewAgent(WithSTUNGatherTimeout(7 * time.Second))
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	assert.Equal(t, 7*time.Second, agent.stunGatherTimeout)
 }
@@ -277,7 +277,7 @@ func TestWithIPFilterOption(t *testing.T) {
 
 	agent, err := NewAgent(WithIPFilter(filter))
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	require.NotNil(t, agent.ipFilter)
 	assert.True(t, agent.ipFilter(IPFilterInfo{IP: net.IPv4(127, 0, 0, 1), CandidateType: CandidateTypeHost}))
@@ -291,7 +291,7 @@ func TestWithRemoteIPFilterOption(t *testing.T) {
 
 	agent, err := NewAgent(WithRemoteIPFilter(filter))
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	require.NotNil(t, agent.remoteIPFilter)
 	assert.True(t, agent.remoteIPFilter(net.IPv4(192, 168, 1, 10)))
@@ -311,13 +311,13 @@ func TestWithNetOption(t *testing.T) {
 func TestWithMulticastDNSOptions(t *testing.T) {
 	agent, err := NewAgent(WithMulticastDNSMode(MulticastDNSModeDisabled), WithMulticastDNSHostName("pion-test.local"))
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	assert.Equal(t, MulticastDNSModeDisabled, agent.mDNSMode)
 	assert.Equal(t, "pion-test.local", agent.mDNSName)
 
 	_, err = NewAgent(WithMulticastDNSHostName("invalid-host"))
-	assert.ErrorIs(t, err, ErrInvalidMulticastDNSHostName)
+	require.ErrorIs(t, err, ErrInvalidMulticastDNSHostName)
 }
 
 func TestWithMuxOptions(t *testing.T) {
@@ -327,7 +327,7 @@ func TestWithMuxOptions(t *testing.T) {
 
 	agent, err := NewAgent(WithTCPMux(tcpMux), WithUDPMux(udpMux), WithUDPMuxSrflx(udpMuxSrflx))
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	assert.Equal(t, tcpMux, agent.tcpMux)
 	assert.Equal(t, udpMux, agent.udpMux)
@@ -337,7 +337,7 @@ func TestWithMuxOptions(t *testing.T) {
 func TestWithProxyDialer(t *testing.T) {
 	agent, err := NewAgent(WithProxyDialer(proxy.Direct))
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	assert.Equal(t, proxy.Direct, agent.proxyDialer)
 }
@@ -345,7 +345,7 @@ func TestWithProxyDialer(t *testing.T) {
 func TestWithMaxBindingRequests(t *testing.T) {
 	agent, err := NewAgent(WithMaxBindingRequests(3))
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	assert.Equal(t, uint16(3), agent.maxBindingRequests)
 }
@@ -360,8 +360,8 @@ func TestWithRenomination(t *testing.T) {
 		}
 
 		agent, err := NewAgent(WithRenomination(customGen))
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.True(t, agent.enableRenomination)
 		assert.NotNil(t, agent.nominationValueGenerator)
@@ -371,8 +371,8 @@ func TestWithRenomination(t *testing.T) {
 
 	t.Run("enables renomination with default generator", func(t *testing.T) {
 		agent, err := NewAgent(WithRenomination(DefaultNominationValueGenerator()))
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.True(t, agent.enableRenomination)
 		assert.NotNil(t, agent.nominationValueGenerator)
@@ -382,15 +382,15 @@ func TestWithRenomination(t *testing.T) {
 
 	t.Run("rejects nil generator", func(t *testing.T) {
 		_, err := NewAgent(WithRenomination(nil))
-		assert.ErrorIs(t, err, ErrInvalidNominationValueGenerator)
+		require.ErrorIs(t, err, ErrInvalidNominationValueGenerator)
 	})
 
 	t.Run("default agent has renomination disabled", func(t *testing.T) {
 		config := []AgentOption{}
 
 		agent, err := NewAgent(config...)
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.False(t, agent.enableRenomination)
 		assert.Nil(t, agent.nominationValueGenerator)
@@ -401,23 +401,23 @@ func TestWithRenomination(t *testing.T) {
 func TestWithNominationAttribute(t *testing.T) {
 	t.Run("sets custom nomination attribute", func(t *testing.T) {
 		agent, err := NewAgent(WithNominationAttribute(0x0045))
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.Equal(t, stun.AttrType(0x0045), agent.nominationAttribute)
 	})
 
 	t.Run("rejects invalid attribute 0x0000", func(t *testing.T) {
 		_, err := NewAgent(WithNominationAttribute(0x0000))
-		assert.ErrorIs(t, err, ErrInvalidNominationAttribute)
+		require.ErrorIs(t, err, ErrInvalidNominationAttribute)
 	})
 
 	t.Run("default value when no option", func(t *testing.T) {
 		config := []AgentOption{}
 
 		agent, err := NewAgent(config...)
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		// Should use default value 0xC001
 		assert.Equal(t, stun.AttrType(0xC001), agent.nominationAttribute)
@@ -435,16 +435,16 @@ func TestWithTCPPriorityOffset(t *testing.T) {
 	t.Run("sets custom TCP priority offset", func(t *testing.T) {
 		customOffset := uint16(50)
 		agent, err := NewAgent(WithTCPPriorityOffset(customOffset))
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.Equal(t, customOffset, agent.tcpPriorityOffset)
 	})
 
 	t.Run("default is 27", func(t *testing.T) {
 		agent, err := NewAgent()
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.Equal(t, uint16(27), agent.tcpPriorityOffset)
 	})
@@ -467,8 +467,8 @@ func TestWithBindingRequestHandler(t *testing.T) {
 		}
 
 		agent, err := NewAgent(WithBindingRequestHandler(handler))
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.NotNil(t, agent.userBindingRequestHandler)
 
@@ -482,8 +482,8 @@ func TestWithBindingRequestHandler(t *testing.T) {
 
 	t.Run("default is nil", func(t *testing.T) {
 		agent, err := NewAgent()
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.Nil(t, agent.userBindingRequestHandler)
 	})
@@ -507,8 +507,8 @@ func TestMultipleConfigOptions(t *testing.T) {
 		}
 
 		agent, err := NewAgent(WithIncludeLoopback(), WithTCPPriorityOffset(customOffset), WithDisableActiveTCP(), WithBindingRequestHandler(handler), WithEnableUseCandidateCheckPriority())
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.True(t, agent.includeLoopback)
 		assert.Equal(t, customOffset, agent.tcpPriorityOffset)
@@ -526,22 +526,22 @@ func TestMultipleConfigOptions(t *testing.T) {
 func TestWithInterfaceFilter(t *testing.T) {
 	t.Run("sets interface filter", func(t *testing.T) {
 		filter := func(interfaceName string) bool {
-			return interfaceName == "eth0" // nolint:goconst
+			return interfaceName == "eth0"
 		}
 
 		agent, err := NewAgent(WithInterfaceFilter(filter))
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.NotNil(t, agent.interfaceFilter)
-		assert.True(t, agent.interfaceFilter("eth0")) // nolint:goconst
+		assert.True(t, agent.interfaceFilter("eth0"))
 		assert.False(t, agent.interfaceFilter("wlan0"))
 	})
 
 	t.Run("default is nil", func(t *testing.T) {
 		agent, err := NewAgent()
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.Nil(t, agent.interfaceFilter)
 	})
@@ -553,8 +553,8 @@ func TestWithLoggerFactory(t *testing.T) {
 		loggerFactory.DefaultLogLevel = logging.LogLevelDebug
 
 		agent, err := NewAgent(WithLoggerFactory(loggerFactory))
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.Equal(t, loggerFactory, agent.loggerFactory)
 		assert.NotNil(t, agent.log)
@@ -562,8 +562,8 @@ func TestWithLoggerFactory(t *testing.T) {
 
 	t.Run("default uses default logger", func(t *testing.T) {
 		agent, err := NewAgent()
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.NotNil(t, agent.log)
 	})
@@ -572,7 +572,7 @@ func TestWithLoggerFactory(t *testing.T) {
 func TestConstructorDoesNotCreateGeneration(t *testing.T) {
 	agent, err := NewAgent(WithNet(newStubNet(t)), WithMulticastDNSMode(MulticastDNSModeDisabled))
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 	ufrag, pwd, err := agent.GetLocalUserCredentials()
 	require.NoError(t, err)
 	require.Empty(t, ufrag)
@@ -965,7 +965,7 @@ func (n *stubNet) ListenUDP(network string, locAddr *net.UDPAddr) (transport.UDP
 		n.udp6ListenCount++
 	}
 
-	return nil, fmt.Errorf("stub net does not listen on %s", network) //nolint:err113
+	return nil, fmt.Errorf("stub net does not listen on %s", network)
 }
 
 func (n *stubNet) ListenTCP(network string, laddr *net.TCPAddr) (transport.TCPListener, error) {

@@ -6,7 +6,6 @@
 package ice
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -51,9 +50,12 @@ func sendUntilDone(t *testing.T, writingConn, readingConn net.Conn, maxAttempts 
 		if errors.Is(err, io.EOF) {
 			return
 		}
+		if err != nil {
+			t.Errorf("readingConn.Read failed: %v", err)
 
-		require.NoError(t, err)
-		require.True(t, bytes.Equal(testMessage, testBuffer))
+			return
+		}
+		assert.Equal(t, testMessage, testBuffer)
 
 		readDoneCancel()
 	}()
@@ -114,7 +116,7 @@ func TestBindingRequestHandler(t *testing.T) {
 	require.True(t, sendUntilDone(t, controlledConn, controllingConn, 100))
 
 	// Take the lock on the controlling Agent and unset state
-	assert.NoError(t, controlledAgent.loop.Run(controlledAgent.loop, func(_ context.Context) {
+	require.NoError(t, controlledAgent.loop.Run(controlledAgent.loop, func(_ context.Context) {
 		for net, cs := range controlledAgent.remoteCandidates {
 			for _, c := range cs {
 				require.NoError(t, c.close())
@@ -135,11 +137,11 @@ func TestBindingRequestHandler(t *testing.T) {
 	// Assert that Selected Candidate pair has only been unset on Controlled side
 	candidatePair, err := controlledAgent.GetSelectedCandidatePair()
 	assert.Nil(t, candidatePair)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	candidatePair, err = controllingAgent.GetSelectedCandidatePair()
 	assert.NotNil(t, candidatePair)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	// Sending will fail, we no longer have a selected candidate pair.
 	n, writeErr := controlledConn.Write([]byte("Hello World"))
@@ -202,7 +204,7 @@ func TestControllingSelector_IsNominatable_LogsInvalidType(t *testing.T) {
 	sel.Start()
 
 	c := hostCandidate()
-	c.candidateBase.candidateType = CandidateTypeUnspecified
+	c.candidateType = CandidateTypeUnspecified
 
 	got := sel.isNominatable(c)
 
@@ -259,17 +261,17 @@ func bareAgentForPing() *Agent {
 		connectionStateNotifier: &handlerNotifier[ConnectionState]{
 			done:    make(chan struct{}),
 			handler: func(ConnectionState) {},
-		}, //nolint formatting
+		},
 
 		candidateNotifier: &handlerNotifier[Candidate]{
 			done:    make(chan struct{}),
 			handler: func(Candidate) {},
-		}, //nolint formatting
+		},
 
 		selectedCandidatePairNotifier: &handlerNotifier[*CandidatePair]{
 			done:    make(chan struct{}),
 			handler: func(*CandidatePair) {},
-		}, //nolint formatting
+		},
 	}
 }
 
@@ -361,7 +363,7 @@ func TestControlledSelector_HandleSuccessResponse_UnknownTxID(t *testing.T) {
 func TestResponseSymmetric(t *testing.T) {
 	local := func(nt NetworkType) Candidate {
 		c := newPingNoIOCand()
-		c.candidateBase.networkType = nt
+		c.networkType = nt
 		c.setResolvedAddr(&net.UDPAddr{IP: net.IPv4(192, 168, 1, 1), Port: 10000})
 
 		return c
@@ -425,8 +427,8 @@ func TestHandleSuccessResponse_AsymmetricDiscarded(t *testing.T) {
 	}
 	newCand := func(nt NetworkType, ip string, port int) *pingNoIOCand {
 		c := newPingNoIOCand()
-		c.candidateBase.networkType = nt
-		c.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP(ip), Port: port})
+		c.networkType = nt
+		c.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP(ip), Port: port})
 
 		return c
 	}
@@ -511,12 +513,12 @@ func TestControlledSelector_NoTriggeredCheckAfterConnected(t *testing.T) {
 	require.True(t, ok, "expected controlledSelector")
 
 	local := newPingNoIOCand()
-	local.candidateBase.networkType = NetworkTypeUDP4
-	local.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
+	local.networkType = NetworkTypeUDP4
+	local.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
 
 	remote := newPingNoIOCand()
-	remote.candidateBase.networkType = NetworkTypeUDP4
-	remote.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
+	remote.networkType = NetworkTypeUDP4
+	remote.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
 
 	pair := agent.addPair(local, remote)
 	pair.state = CandidatePairStateSucceeded
@@ -556,12 +558,12 @@ func TestControlledSelector_TriggeredCheckDuringChecking(t *testing.T) {
 	require.True(t, ok, "expected controlledSelector")
 
 	local := newPingNoIOCand()
-	local.candidateBase.networkType = NetworkTypeUDP4
-	local.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
+	local.networkType = NetworkTypeUDP4
+	local.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
 
 	remote := newPingNoIOCand()
-	remote.candidateBase.networkType = NetworkTypeUDP4
-	remote.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
+	remote.networkType = NetworkTypeUDP4
+	remote.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
 
 	pair := agent.addPair(local, remote)
 	// Pair is in Waiting state (not Succeeded), no selected pair — normal ICE checking.
@@ -576,7 +578,7 @@ func TestControlledSelector_TriggeredCheckDuringChecking(t *testing.T) {
 	assert.Greater(t, pair.RequestsSent(), sentBefore, "triggered check should be sent during ICE checking phase")
 }
 
-func TestAutomaticRenomination(t *testing.T) { //nolint:maintidx
+func TestAutomaticRenomination(t *testing.T) {
 	report := test.CheckRoutines(t)
 	defer report()
 
@@ -781,7 +783,7 @@ func TestAutomaticRenomination(t *testing.T) { //nolint:maintidx
 	})
 }
 
-func TestAutomaticRenominationIntegration(t *testing.T) { //nolint:cyclop
+func TestAutomaticRenominationIntegration(t *testing.T) {
 	report := test.CheckRoutines(t)
 	defer report()
 
@@ -900,16 +902,16 @@ func TestKeepAliveCandidatesForRenomination(t *testing.T) {
 	// Create test candidates that don't require real network I/O
 	createTestCandidates := func() (Candidate, Candidate, Candidate) {
 		local1 := newPingNoIOCand()
-		local1.candidateBase.networkType = NetworkTypeUDP4
-		local1.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
+		local1.networkType = NetworkTypeUDP4
+		local1.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
 
 		local2 := newPingNoIOCand()
-		local2.candidateBase.networkType = NetworkTypeUDP4
-		local2.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
+		local2.networkType = NetworkTypeUDP4
+		local2.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
 
 		remote := newPingNoIOCand()
-		remote.candidateBase.networkType = NetworkTypeUDP4
-		remote.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
+		remote.networkType = NetworkTypeUDP4
+		remote.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
 
 		return local1, local2, remote
 	}
@@ -1069,7 +1071,7 @@ func TestKeepAliveCandidatesForRenomination(t *testing.T) {
 
 // TestRenominationAcceptance verifies that the controlled agent correctly
 // accepts renomination based on nomination values, not just priority.
-func TestRenominationAcceptance(t *testing.T) { //nolint:maintidx
+func TestRenominationAcceptance(t *testing.T) {
 	t.Run("Accepts nomination attribute without use-candidate", func(t *testing.T) {
 		agent := bareAgentForPing()
 		agent.log = logging.NewDefaultLoggerFactory().NewLogger("test")
@@ -1086,16 +1088,16 @@ func TestRenominationAcceptance(t *testing.T) { //nolint:maintidx
 		require.True(t, ok, "expected controlledSelector")
 
 		local1 := newPingNoIOCand()
-		local1.candidateBase.networkType = NetworkTypeUDP4
-		local1.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
+		local1.networkType = NetworkTypeUDP4
+		local1.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
 
 		local2 := newPingNoIOCand()
-		local2.candidateBase.networkType = NetworkTypeUDP4
-		local2.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
+		local2.networkType = NetworkTypeUDP4
+		local2.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
 
 		remote := newPingNoIOCand()
-		remote.candidateBase.networkType = NetworkTypeUDP4
-		remote.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
+		remote.networkType = NetworkTypeUDP4
+		remote.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
 
 		pair1 := agent.addPair(local1, remote)
 		pair1.state = CandidatePairStateSucceeded
@@ -1131,16 +1133,16 @@ func TestRenominationAcceptance(t *testing.T) { //nolint:maintidx
 
 		// Create two host candidates with same priority
 		local1 := newPingNoIOCand()
-		local1.candidateBase.networkType = NetworkTypeUDP4
-		local1.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
+		local1.networkType = NetworkTypeUDP4
+		local1.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
 
 		local2 := newPingNoIOCand()
-		local2.candidateBase.networkType = NetworkTypeUDP4
-		local2.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
+		local2.networkType = NetworkTypeUDP4
+		local2.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
 
 		remote := newPingNoIOCand()
-		remote.candidateBase.networkType = NetworkTypeUDP4
-		remote.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
+		remote.networkType = NetworkTypeUDP4
+		remote.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
 
 		// Create two pairs with the same priority (both host candidates)
 		pair1 := agent.addPair(local1, remote)
@@ -1186,19 +1188,19 @@ func TestRenominationAcceptance(t *testing.T) { //nolint:maintidx
 
 		// Create candidates - we'll simulate lower priority by using different types
 		local1 := newPingNoIOCand()
-		local1.candidateBase.networkType = NetworkTypeUDP4
-		local1.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
-		local1.candidateBase.candidateType = CandidateTypeHost // Higher priority
+		local1.networkType = NetworkTypeUDP4
+		local1.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
+		local1.candidateType = CandidateTypeHost // Higher priority
 
 		local2 := newPingNoIOCand()
-		local2.candidateBase.networkType = NetworkTypeUDP4
-		local2.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
-		local2.candidateBase.candidateType = CandidateTypeHost // Same priority
+		local2.networkType = NetworkTypeUDP4
+		local2.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
+		local2.candidateType = CandidateTypeHost // Same priority
 
 		remote := newPingNoIOCand()
-		remote.candidateBase.networkType = NetworkTypeUDP4
-		remote.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
-		remote.candidateBase.candidateType = CandidateTypeHost
+		remote.networkType = NetworkTypeUDP4
+		remote.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
+		remote.candidateType = CandidateTypeHost
 
 		pair1 := agent.addPair(local1, remote)
 		pair1.state = CandidatePairStateSucceeded
@@ -1239,20 +1241,20 @@ func TestRenominationAcceptance(t *testing.T) { //nolint:maintidx
 		require.True(t, ok, "expected controlledSelector")
 
 		local1 := newPingNoIOCand()
-		local1.candidateBase.networkType = NetworkTypeUDP4
-		local1.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
+		local1.networkType = NetworkTypeUDP4
+		local1.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
 
 		local2 := newPingNoIOCand()
-		local2.candidateBase.networkType = NetworkTypeUDP4
-		local2.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
+		local2.networkType = NetworkTypeUDP4
+		local2.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
 
 		local3 := newPingNoIOCand()
-		local3.candidateBase.networkType = NetworkTypeUDP4
-		local3.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.4"), Port: 10002})
+		local3.networkType = NetworkTypeUDP4
+		local3.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.4"), Port: 10002})
 
 		remote := newPingNoIOCand()
-		remote.candidateBase.networkType = NetworkTypeUDP4
-		remote.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
+		remote.networkType = NetworkTypeUDP4
+		remote.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
 
 		pair1 := agent.addPair(local1, remote)
 		pair1.state = CandidatePairStateSucceeded
@@ -1304,16 +1306,16 @@ func TestControllingSideRenomination(t *testing.T) {
 
 		// Create two host candidates
 		local1 := newPingNoIOCand()
-		local1.candidateBase.networkType = NetworkTypeUDP4
-		local1.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
+		local1.networkType = NetworkTypeUDP4
+		local1.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
 
 		local2 := newPingNoIOCand()
-		local2.candidateBase.networkType = NetworkTypeUDP4
-		local2.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
+		local2.networkType = NetworkTypeUDP4
+		local2.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
 
 		remote := newPingNoIOCand()
-		remote.candidateBase.networkType = NetworkTypeUDP4
-		remote.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
+		remote.networkType = NetworkTypeUDP4
+		remote.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
 
 		// Create two pairs
 		pair1 := agent.addPair(local1, remote)
@@ -1381,16 +1383,16 @@ func TestControllingSideRenomination(t *testing.T) {
 
 		// Create two host candidates
 		local1 := newPingNoIOCand()
-		local1.candidateBase.networkType = NetworkTypeUDP4
-		local1.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
+		local1.networkType = NetworkTypeUDP4
+		local1.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
 
 		local2 := newPingNoIOCand()
-		local2.candidateBase.networkType = NetworkTypeUDP4
-		local2.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
+		local2.networkType = NetworkTypeUDP4
+		local2.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.3"), Port: 10001})
 
 		remote := newPingNoIOCand()
-		remote.candidateBase.networkType = NetworkTypeUDP4
-		remote.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
+		remote.networkType = NetworkTypeUDP4
+		remote.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
 
 		// Create two pairs
 		pair1 := agent.addPair(local1, remote)
@@ -1528,12 +1530,12 @@ func TestLiteControlledSelector_NoPingCandidate(t *testing.T) {
 		liteAgent.setSelector()
 
 		local := newPingNoIOCand()
-		local.candidateBase.networkType = NetworkTypeUDP4
-		local.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
+		local.networkType = NetworkTypeUDP4
+		local.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.1"), Port: 10000})
 
 		remote := newPingNoIOCand()
-		remote.candidateBase.networkType = NetworkTypeUDP4
-		remote.candidateBase.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
+		remote.networkType = NetworkTypeUDP4
+		remote.setResolvedAddr(&net.UDPAddr{IP: net.ParseIP("192.168.1.2"), Port: 20000})
 
 		pair := liteAgent.addPair(local, remote)
 
@@ -1838,7 +1840,7 @@ func TestCandidatePairQualityTypeScores(t *testing.T) {
 			)
 			pair.state = CandidatePairStateSucceeded
 			// No RTT samples incur a fixed penalty of 30.
-			require.Equal(t, (localScore+remoteScore)/2-30, agent.evaluateCandidatePairQuality(pair))
+			require.InDelta(t, (localScore+remoteScore)/2-30, agent.evaluateCandidatePairQuality(pair), 1e-9)
 		}
 	}
 }
@@ -1872,7 +1874,7 @@ func TestBindingRequestPriorityAttr(t *testing.T) {
 		local.conn = packets
 
 		expected := (1<<24)*uint32(CandidateTypePeerReflexive.Preference()) + local.Priority()%(1<<24)
-		require.NotEqual(t, local.Priority(), expected, "a host candidate's own priority must not be sent")
+		require.NotEqual(t, expected, local.Priority(), "a host candidate's own priority must not be sent")
 
 		return agent, local, newHostRemote(t), packets, expected
 	}

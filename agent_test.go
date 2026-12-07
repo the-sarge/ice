@@ -19,13 +19,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/ice/v5/internal/fakenet"
 	"github.com/pion/logging"
 	"github.com/pion/stun/v5"
 	"github.com/pion/transport/v5/test"
 	"github.com/pion/transport/v5/vnet"
 	"github.com/pion/turn/v6"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pion/ice/v5/internal/fakenet"
 )
 
 type recordingSelector struct {
@@ -262,7 +263,7 @@ func TestAgentCloseAbortsBlockedSharedCandidateWrite(t *testing.T) {
 	require.Equal(t, int32(1), muxedConn.closeCount.Load())
 }
 
-func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
+func TestHandlePeerReflexive(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	// Limit runtime in case of deadlocks
@@ -289,7 +290,6 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 			msg, err := stun.Build(stun.BindingRequest, stun.TransactionID, stun.NewUsername(agent.localUfrag+":"+agent.remoteUfrag), UseCandidate(), AttrControlling(agent.tieBreaker), PriorityAttr(local.Priority()), stun.NewShortTermIntegrity(agent.localPwd), stun.Fingerprint)
 			require.NoError(t, err)
 
-			// nolint: contextcheck
 			agent.handleInbound(msg, local, remote)
 
 			// Length of remote candidate list must be one now
@@ -328,13 +328,11 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 			// resolveAndAddMulticastCandidate makes after its mDNS query
 			// returns; only the query itself is skipped here.
 			require.NoError(t, remoteMDNS.setIPAddr(netip.MustParseAddr("172.17.0.3")))
-			// nolint: contextcheck
 			require.True(t, agent.addRemoteCandidate(remoteMDNS))
 
 			msg, err := stun.Build(stun.BindingRequest, stun.TransactionID, stun.NewUsername(agent.localUfrag+":"+agent.remoteUfrag), UseCandidate(), AttrControlling(agent.tieBreaker), PriorityAttr(local.Priority()), stun.NewShortTermIntegrity(agent.localPwd), stun.Fingerprint)
 			require.NoError(t, err)
 
-			// nolint: contextcheck
 			agent.handleInbound(msg, local, netip.MustParseAddrPort("172.17.0.3:999"))
 
 			// The inbound traffic must match the resolved mDNS candidate by
@@ -372,7 +370,6 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 			msg, err := stun.Build(stun.BindingRequest, stun.TransactionID, stun.NewUsername(agent.localUfrag+":"+agent.remoteUfrag), UseCandidate(), AttrControlling(agent.tieBreaker), PriorityAttr(remotePriority), stun.NewShortTermIntegrity(agent.localPwd), stun.Fingerprint)
 			require.NoError(t, err)
 
-			// nolint: contextcheck
 			agent.handleInbound(msg, local, remote)
 
 			set := agent.remoteCandidates[local.NetworkType()]
@@ -404,7 +401,6 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 			msg, err := stun.Build(stun.BindingRequest, stun.TransactionID, stun.NewUsername(agent.localUfrag+":"+agent.remoteUfrag), UseCandidate(), AttrControlling(agent.tieBreaker), PriorityAttr(uint32(99999)), stun.NewShortTermIntegrity(agent.localPwd), stun.Fingerprint)
 			require.NoError(t, err)
 
-			// nolint: contextcheck
 			agent.handleInbound(msg, local, remote)
 
 			set := agent.remoteCandidates[local.NetworkType()]
@@ -426,7 +422,7 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 
 			host, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "172.17.0.3", Port: 999, Component: 1})
 			require.NoError(t, err)
-			agent.addRemoteCandidate(host) // nolint:contextcheck
+			agent.addRemoteCandidate(host)
 
 			set = agent.remoteCandidates[local.NetworkType()]
 			require.Len(t, set, 1)
@@ -451,7 +447,7 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 		}))
 	})
 
-	t.Run("Signaled srflx candidate replaces existing remote prflx candidate", func(t *testing.T) { // nolint:dupl
+	t.Run("Signaled srflx candidate replaces existing remote prflx candidate", func(t *testing.T) {
 		agent, err := NewAgent()
 		require.NoError(t, err)
 		defer func() {
@@ -470,7 +466,6 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 			msg, err := stun.Build(stun.BindingRequest, stun.TransactionID, stun.NewUsername(agent.localUfrag+":"+agent.remoteUfrag), UseCandidate(), AttrControlling(agent.tieBreaker), PriorityAttr(uint32(99999)), stun.NewShortTermIntegrity(agent.localPwd), stun.Fingerprint)
 			require.NoError(t, err)
 
-			// nolint: contextcheck
 			agent.handleInbound(msg, local, remote)
 
 			set := agent.remoteCandidates[local.NetworkType()]
@@ -488,7 +483,7 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 
 			srflx, err := NewCandidateServerReflexive(&CandidateServerReflexiveConfig{Network: "udp", Address: "172.17.0.3", Port: 999, Component: 1, Extensions: []CandidateExtension{{Key: "raddr", Value: "0.0.0.0"}, {Key: "rport", Value: "0"}}})
 			require.NoError(t, err)
-			agent.addRemoteCandidate(srflx) // nolint:contextcheck
+			agent.addRemoteCandidate(srflx)
 
 			set = agent.remoteCandidates[local.NetworkType()]
 			require.Len(t, set, 1)
@@ -509,7 +504,7 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 		}))
 	})
 
-	t.Run("Signaled relay candidate replaces existing remote prflx candidate", func(t *testing.T) { // nolint:dupl
+	t.Run("Signaled relay candidate replaces existing remote prflx candidate", func(t *testing.T) {
 		agent, err := NewAgent()
 		require.NoError(t, err)
 		defer func() {
@@ -528,7 +523,6 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 			msg, err := stun.Build(stun.BindingRequest, stun.TransactionID, stun.NewUsername(agent.localUfrag+":"+agent.remoteUfrag), UseCandidate(), AttrControlling(agent.tieBreaker), PriorityAttr(uint32(99999)), stun.NewShortTermIntegrity(agent.localPwd), stun.Fingerprint)
 			require.NoError(t, err)
 
-			// nolint: contextcheck
 			agent.handleInbound(msg, local, remote)
 
 			set := agent.remoteCandidates[local.NetworkType()]
@@ -544,7 +538,7 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 
 			relay, err := NewCandidateRelay(&CandidateRelayConfig{Network: "udp", Address: "172.17.0.3", Port: 999, Component: 1, Extensions: []CandidateExtension{{Key: "raddr", Value: "0.0.0.0"}, {Key: "rport", Value: "0"}}})
 			require.NoError(t, err)
-			agent.addRemoteCandidate(relay) // nolint:contextcheck
+			agent.addRemoteCandidate(relay)
 
 			set = agent.remoteCandidates[local.NetworkType()]
 			require.Len(t, set, 1)
@@ -584,7 +578,7 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 
 			prflx, err := NewCandidatePeerReflexive(&CandidatePeerReflexiveConfig{Network: "udp", Address: "1.2.3.4", Port: 999, Component: 1})
 			require.NoError(t, err)
-			agent.addRemoteCandidate(prflx) // nolint:contextcheck
+			agent.addRemoteCandidate(prflx)
 
 			pair := agent.findPair(local, prflx)
 			require.NotNil(t, pair)
@@ -603,7 +597,7 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 			// Trickle the signaled candidate for the same transport address.
 			signaled, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "1.2.3.4", Port: 999, Component: 1})
 			require.NoError(t, err)
-			agent.addRemoteCandidate(signaled) // nolint:contextcheck
+			agent.addRemoteCandidate(signaled)
 
 			updatedPair := agent.findPair(local, signaled)
 			require.NotNil(t, updatedPair)
@@ -636,9 +630,8 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 			local, err := NewCandidateHost(&hostConfig)
 			require.NoError(t, err)
 
-			// nolint: contextcheck
 			agent.handleInbound(nil, local, netip.AddrPort{})
-			require.Len(t, agent.remoteCandidates, 0)
+			require.Empty(t, agent.remoteCandidates)
 		}))
 	})
 
@@ -664,7 +657,6 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 			msg, err := stun.Build(stun.BindingRequest, stun.TransactionID, stun.NewUsername(agent.localUfrag+":"+agent.remoteUfrag), UseCandidate(), AttrControlling(agent.tieBreaker), PriorityAttr(local.Priority()), stun.NewShortTermIntegrity(agent.localPwd), stun.Fingerprint)
 			require.NoError(t, err)
 
-			// nolint: contextcheck
 			agent.handleInbound(msg, local, remote)
 			require.Len(t, agent.remoteCandidates, 1)
 			require.Len(t, agent.remoteCandidates[NetworkTypeUDP4], 1)
@@ -693,9 +685,8 @@ func TestHandlePeerReflexive(t *testing.T) { //nolint:cyclop,maintidx
 			msg, err := stun.Build(stun.BindingSuccess, stun.NewTransactionIDSetter(tID), stun.NewShortTermIntegrity(agent.remotePwd), stun.Fingerprint)
 			require.NoError(t, err)
 
-			// nolint: contextcheck
 			agent.handleInbound(msg, local, remote)
-			require.Len(t, agent.remoteCandidates, 0)
+			require.Empty(t, agent.remoteCandidates)
 		}))
 	})
 }
@@ -718,8 +709,8 @@ func TestRelayNotPairedWithMulticastDNSCandidate(t *testing.T) {
 
 		addRemotes := func() {
 			require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) {
-				agent.addRemoteCandidate(mDNSRemote) //nolint:contextcheck
-				agent.addRemoteCandidate(remote)     //nolint:contextcheck
+				agent.addRemoteCandidate(mDNSRemote)
+				agent.addRemoteCandidate(remote)
 			}))
 		}
 		if remoteFirst {
@@ -849,22 +840,21 @@ func TestConnectivityOnStartup(t *testing.T) {
 
 		origHdlr := aAgent.onConnectionStateChangeHdlr.Load()
 		if origHdlr != nil {
-			defer require.NoError(t, aAgent.OnConnectionStateChange(origHdlr.(func(ConnectionState)))) //nolint:forcetypeassert
+			defer require.NoError(t, aAgent.OnConnectionStateChange(origHdlr.(func(ConnectionState))))
 		}
 		require.NoError(t, aAgent.OnConnectionStateChange(func(s ConnectionState) {
 			if s == ConnectionStateChecking {
 				close(accepting)
 			}
 			if origHdlr != nil {
-				origHdlr.(func(ConnectionState))(s) //nolint:forcetypeassert
+				origHdlr.(func(ConnectionState))(s)
 			}
 		}))
 
+		var acceptErr error
 		go func() {
-			var acceptErr error
+			defer close(accepted)
 			aConn, acceptErr = aAgent.Accept(context.TODO(), bUfrag, bPwd)
-			require.NoError(t, acceptErr)
-			close(accepted)
 		}()
 
 		<-accepting
@@ -874,6 +864,7 @@ func TestConnectivityOnStartup(t *testing.T) {
 
 		// Ensure accepted
 		<-accepted
+		require.NoError(t, acceptErr)
 
 		return aConn, bConn
 	}(aAgent, bAgent)
@@ -997,7 +988,7 @@ func TestLiteAgentDoesNotSendConnectivityChecks(t *testing.T) {
 	require.Zero(t, liteRequestsSent)
 }
 
-func TestInboundValidity(t *testing.T) { //nolint:cyclop
+func TestInboundValidity(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	buildMsg := func(class stun.MessageClass, username, key string) *stun.Message {
@@ -1021,10 +1012,10 @@ func TestInboundValidity(t *testing.T) { //nolint:cyclop
 		}()
 
 		agent.handleInbound(buildMsg(stun.ClassRequest, "invalid", agent.localPwd), local, remote)
-		require.Len(t, agent.remoteCandidates, 0)
+		require.Empty(t, agent.remoteCandidates)
 
 		agent.handleInbound(buildMsg(stun.ClassRequest, agent.localUfrag+":"+agent.remoteUfrag, "Invalid"), local, remote)
-		require.Len(t, agent.remoteCandidates, 0)
+		require.Empty(t, agent.remoteCandidates)
 	})
 
 	t.Run("Invalid Binding success responses should be discarded", func(t *testing.T) {
@@ -1035,7 +1026,7 @@ func TestInboundValidity(t *testing.T) { //nolint:cyclop
 		}()
 
 		a.handleInbound(buildMsg(stun.ClassSuccessResponse, a.localUfrag+":"+a.remoteUfrag, "Invalid"), local, remote)
-		require.Len(t, a.remoteCandidates, 0)
+		require.Empty(t, a.remoteCandidates)
 	})
 
 	t.Run("Discard non-binding messages", func(t *testing.T) {
@@ -1046,7 +1037,7 @@ func TestInboundValidity(t *testing.T) { //nolint:cyclop
 		}()
 
 		a.handleInbound(buildMsg(stun.ClassErrorResponse, a.localUfrag+":"+a.remoteUfrag, "Invalid"), local, remote)
-		require.Len(t, a.remoteCandidates, 0)
+		require.Empty(t, a.remoteCandidates)
 	})
 
 	t.Run("Valid bind request", func(t *testing.T) {
@@ -1058,7 +1049,6 @@ func TestInboundValidity(t *testing.T) { //nolint:cyclop
 
 		err = a.loop.Run(a.loop, func(_ context.Context) {
 			a.selector = &controllingSelector{agent: a, log: a.log}
-			// nolint: contextcheck
 			a.handleInbound(buildMsg(stun.ClassRequest, a.localUfrag+":"+a.remoteUfrag, a.localPwd), local, remote)
 			require.Len(t, a.remoteCandidates, 1)
 		})
@@ -1078,7 +1068,6 @@ func TestInboundValidity(t *testing.T) { //nolint:cyclop
 			msg, err := stun.Build(stun.BindingRequest, stun.TransactionID, stun.NewUsername(agent.localUfrag+":"+agent.remoteUfrag), stun.NewShortTermIntegrity(agent.localPwd))
 			require.NoError(t, err)
 
-			// nolint: contextcheck
 			agent.handleInbound(msg, local, remote)
 			require.Len(t, agent.remoteCandidates, 1)
 		}))
@@ -1103,7 +1092,7 @@ func TestInboundValidity(t *testing.T) { //nolint:cyclop
 		require.NoError(t, err)
 
 		agent.handleInbound(msg, local, remote)
-		require.Len(t, agent.remoteCandidates, 0)
+		require.Empty(t, agent.remoteCandidates)
 	})
 }
 
@@ -1133,7 +1122,7 @@ func TestHandleInboundAdditionalCases(t *testing.T) {
 		remoteAddr := remoteCandidate.addrPort()
 
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
-			agent.addRemoteCandidate(remoteCandidate) //nolint:contextcheck
+			agent.addRemoteCandidate(remoteCandidate)
 		}))
 
 		msg, err := stun.Build(stun.NewType(stun.MethodBinding, stun.ClassIndication), stun.TransactionID, stun.Fingerprint)
@@ -1178,7 +1167,7 @@ func TestHandleInboundAdditionalCases(t *testing.T) {
 		require.NoError(t, err)
 
 		agent.handleInbound(msg, local, netip.AddrPort{})
-		require.Len(t, agent.remoteCandidates, 0)
+		require.Empty(t, agent.remoteCandidates)
 	})
 
 	t.Run("Nil local candidate is ignored", func(t *testing.T) {
@@ -1192,7 +1181,7 @@ func TestHandleInboundAdditionalCases(t *testing.T) {
 
 		remote := netip.MustParseAddrPort("172.17.0.3:999")
 		agent.handleInbound(msg, nil, remote)
-		require.Len(t, agent.remoteCandidates, 0)
+		require.Empty(t, agent.remoteCandidates)
 	})
 
 	t.Run("Success response for known transaction marks pair succeeded", func(t *testing.T) {
@@ -1213,7 +1202,7 @@ func TestHandleInboundAdditionalCases(t *testing.T) {
 			agent.selector = &controllingSelector{agent: agent, log: agent.log}
 			agent.selector.Start()
 			agent.localCandidates[local.NetworkType()] = append(agent.localCandidates[local.NetworkType()], local)
-			agent.addRemoteCandidate(remoteCandidate) //nolint:contextcheck
+			agent.addRemoteCandidate(remoteCandidate)
 			agent.pendingBindingRequests = []bindingRequest{{timestamp: time.Now(), transactionID: transactionID, source: local.addrPort(), destination: remoteAddr, networkType: remoteCandidate.NetworkType()}}
 			agent.remotePwd = remotePwd
 		}))
@@ -1255,7 +1244,7 @@ func TestHandleInboundAdditionalCases(t *testing.T) {
 		agent.handleInbound(msg, local, remote)
 
 		require.False(t, selector.handledBindingRequest)
-		require.Len(t, agent.remoteCandidates, 0)
+		require.Empty(t, agent.remoteCandidates)
 	})
 
 	t.Run("Binding request prflx filter is called once", func(t *testing.T) {
@@ -1288,7 +1277,7 @@ func TestHandleInboundAdditionalCases(t *testing.T) {
 
 		require.Equal(t, 1, filterCalls)
 		require.False(t, selector.handledBindingRequest)
-		require.Len(t, agent.remoteCandidates, 0)
+		require.Empty(t, agent.remoteCandidates)
 	})
 }
 
@@ -1319,7 +1308,7 @@ func TestInvalidAgentStarts(t *testing.T) {
 }
 
 // Assert that Agent emits Connecting/Connected/Disconnected/Failed/Closed messages.
-func TestConnectionStateCallback(t *testing.T) { //nolint:cyclop
+func TestConnectionStateCallback(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	defer test.TimeOut(time.Second * 5).Stop()
@@ -1403,7 +1392,7 @@ func TestInvalidGather(t *testing.T) {
 	})
 }
 
-func TestCandidatePairsStats(t *testing.T) { //nolint:cyclop,gocyclo
+func TestCandidatePairsStats(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	// Avoid deadlocks?
@@ -1474,7 +1463,7 @@ func TestCandidatePairsStats(t *testing.T) { //nolint:cyclop,gocyclo
 		case hostRemote.ID():
 			hostPairStat = cps
 		default:
-			t.Fatal("invalid remote candidate ID") //nolint
+			t.Fatal("invalid remote candidate ID")
 		}
 
 		require.False(t, cps.FirstRequestTimestamp.IsZero())
@@ -1496,14 +1485,14 @@ func TestCandidatePairsStats(t *testing.T) { //nolint:cyclop,gocyclo
 	require.Equal(t, srflxPairStat.RemoteCandidateID, srflxRemote.ID())
 	require.Equal(t, prflxPairStat.RemoteCandidateID, prflxRemote.ID())
 	require.Equal(t, hostPairStat.RemoteCandidateID, hostRemote.ID())
-	require.Equal(t, prflxPairStat.State, CandidatePairStateFailed)
+	require.Equal(t, CandidatePairStateFailed, prflxPairStat.State)
 
-	require.Equal(t, float64(10), prflxPairStat.CurrentRoundTripTime)
-	require.Equal(t, float64(55), prflxPairStat.TotalRoundTripTime)
+	require.InDelta(t, float64(10), prflxPairStat.CurrentRoundTripTime, 1e-9)
+	require.InDelta(t, float64(55), prflxPairStat.TotalRoundTripTime, 1e-9)
 	require.Equal(t, uint64(10), prflxPairStat.ResponsesReceived)
 }
 
-func TestSelectedCandidatePairStats(t *testing.T) { //nolint:cyclop
+func TestSelectedCandidatePairStats(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	// Avoid deadlocks?
@@ -1548,8 +1537,8 @@ func TestSelectedCandidatePairStats(t *testing.T) { //nolint:cyclop
 
 	require.Equal(t, stats.LocalCandidateID, hostLocal.ID())
 	require.Equal(t, stats.RemoteCandidateID, srflxRemote.ID())
-	require.Equal(t, float64(10), stats.CurrentRoundTripTime)
-	require.Equal(t, float64(55), stats.TotalRoundTripTime)
+	require.InDelta(t, float64(10), stats.CurrentRoundTripTime, 1e-9)
+	require.InDelta(t, float64(55), stats.TotalRoundTripTime, 1e-9)
 	require.Equal(t, uint64(10), stats.ResponsesReceived)
 
 	require.Equal(t, uint64(1), stats.PacketsSent)
@@ -1560,7 +1549,7 @@ func TestSelectedCandidatePairStats(t *testing.T) { //nolint:cyclop
 	require.False(t, stats.LastPacketReceivedTimestamp.IsZero())
 }
 
-func TestLocalCandidateStats(t *testing.T) { //nolint:cyclop
+func TestLocalCandidateStats(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	// Avoid deadlocks?
@@ -1596,7 +1585,7 @@ func TestLocalCandidateStats(t *testing.T) { //nolint:cyclop
 			srflxLocalStat = stats
 			candidate = srflxLocal
 		default:
-			t.Fatal("invalid local candidate ID") // nolint
+			t.Fatal("invalid local candidate ID")
 		}
 
 		require.Equal(t, stats.CandidateType, candidate.Type())
@@ -1608,7 +1597,7 @@ func TestLocalCandidateStats(t *testing.T) { //nolint:cyclop
 	require.Equal(t, srflxLocalStat.ID, srflxLocal.ID())
 }
 
-func TestRemoteCandidateStats(t *testing.T) { //nolint:cyclop
+func TestRemoteCandidateStats(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	// Avoid deadlocks?
@@ -1657,7 +1646,7 @@ func TestRemoteCandidateStats(t *testing.T) { //nolint:cyclop
 			hostRemoteStat = stats
 			candidate = hostRemote
 		default:
-			t.Fatal("invalid remote candidate ID") // nolint
+			t.Fatal("invalid remote candidate ID")
 		}
 
 		require.Equal(t, stats.CandidateType, candidate.Type())
@@ -1698,7 +1687,7 @@ func TestBindingRequestTimeout(t *testing.T) {
 
 	agent.invalidatePendingBindingRequests(now)
 
-	require.Equal(t, expectedRemovalCount, len(agent.pendingBindingRequests), "Binding invalidation due to timeout did not remove the correct number of binding requests")
+	require.Len(t, agent.pendingBindingRequests, expectedRemovalCount, "Binding invalidation due to timeout did not remove the correct number of binding requests")
 }
 
 // TestAgentCredentials checks if local username fragments and passwords (if set) meet RFC standard
@@ -1764,8 +1753,8 @@ func TestConnectionStateFailedDeleteAllCandidates(t *testing.T) {
 
 	done := make(chan struct{})
 	require.NoError(t, aAgent.loop.Run(context.Background(), func(context.Context) {
-		require.Equal(t, len(aAgent.remoteCandidates), 0)
-		require.Equal(t, len(aAgent.localCandidates), 0)
+		require.Empty(t, aAgent.remoteCandidates)
+		require.Empty(t, aAgent.localCandidates)
 		close(done)
 	}))
 	<-done
@@ -1806,7 +1795,7 @@ func TestConnectionStateConnectingToFailed(t *testing.T) {
 		case ConnectionStateChecking:
 			isChecking.Done()
 		case ConnectionStateCompleted:
-			t.Errorf("Unexpected ConnectionState: %v", c) //nolint
+			t.Errorf("Unexpected ConnectionState: %v", c)
 		default:
 		}
 	}
@@ -1815,13 +1804,15 @@ func TestConnectionStateConnectingToFailed(t *testing.T) {
 	require.NoError(t, bAgent.OnConnectionStateChange(connectionStateCheck))
 
 	go func() {
-		_, err := aAgent.Accept(context.TODO(), "InvalidFrag", "InvalidPwd")
-		require.Error(t, err)
+		if _, acceptErr := aAgent.Accept(context.TODO(), "InvalidFrag", "InvalidPwd"); acceptErr == nil {
+			t.Error("expected Accept to return error")
+		}
 	}()
 
 	go func() {
-		_, err := bAgent.Dial(context.TODO(), "InvalidFrag", "InvalidPwd")
-		require.Error(t, err)
+		if _, dialErr := bAgent.Dial(context.TODO(), "InvalidFrag", "InvalidPwd"); dialErr == nil {
+			t.Error("expected Dial to return error")
+		}
 	}()
 
 	isChecking.Wait()
@@ -2457,11 +2448,11 @@ func TestRunTaskInSelectedCandidatePairChangeCallback(t *testing.T) {
 
 	isComplete := make(chan any)
 	isTested := make(chan any)
+	var errCred error
 	err = aAgent.OnSelectedCandidatePairChange(func(Candidate, Candidate) {
 		go func() {
-			_, _, errCred := aAgent.GetLocalUserCredentials()
-			require.NoError(t, errCred)
-			close(isTested)
+			defer close(isTested)
+			_, _, errCred = aAgent.GetLocalUserCredentials()
 		}()
 	})
 	require.NoError(t, err)
@@ -2477,6 +2468,7 @@ func TestRunTaskInSelectedCandidatePairChangeCallback(t *testing.T) {
 
 	<-isComplete
 	<-isTested
+	require.NoError(t, errCred)
 }
 
 // Assert that a Lite agent goes to disconnected and failed.
@@ -2657,7 +2649,7 @@ func TestGetSelectedCandidatePair(t *testing.T) {
 	require.NoError(t, wan.Stop())
 }
 
-func TestAcceptAggressiveNomination(t *testing.T) { //nolint:cyclop
+func TestAcceptAggressiveNomination(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	defer test.TimeOut(time.Second * 30).Stop()
@@ -2750,16 +2742,16 @@ func TestAcceptAggressiveNomination(t *testing.T) { //nolint:cyclop
 			selectedPriority := aAgent.getSelectedPair().Remote.Priority()
 
 			for _, cand := range bcandidates {
-				if cand != bAgent.getSelectedPair().Local { //nolint:nestif
+				if cand != bAgent.getSelectedPair().Local {
 					if expectNewSelectedCandidate == nil {
 					expected_change_priority:
 						for _, candidates := range aAgent.remoteCandidates {
 							for _, candidate := range candidates {
 								if candidate.Equal(cand) {
 									if tc.useHigherPriority {
-										candidate.(*CandidateHost).priorityOverride = selectedPriority + 1000 //nolint:forcetypeassert
+										candidate.(*CandidateHost).priorityOverride = selectedPriority + 1000
 									} else {
-										candidate.(*CandidateHost).priorityOverride = selectedPriority - 1000 //nolint:forcetypeassert
+										candidate.(*CandidateHost).priorityOverride = selectedPriority - 1000
 									}
 
 									break expected_change_priority
@@ -2778,9 +2770,9 @@ func TestAcceptAggressiveNomination(t *testing.T) { //nolint:cyclop
 							for _, candidate := range candidates {
 								if candidate.Equal(cand) {
 									if tc.useHigherPriority {
-										candidate.(*CandidateHost).priorityOverride = selectedPriority + 500 //nolint:forcetypeassert
+										candidate.(*CandidateHost).priorityOverride = selectedPriority + 500
 									} else {
-										candidate.(*CandidateHost).priorityOverride = selectedPriority - 500 //nolint:forcetypeassert
+										candidate.(*CandidateHost).priorityOverride = selectedPriority - 500
 									}
 
 									break change_priority
@@ -2867,9 +2859,13 @@ func TestAgentGracefulCloseDeadlock(t *testing.T) {
 				closeNow.Wait()
 
 				go func() {
-					require.NoError(t, agent.GracefulClose())
+					defer closed.Done()
+					if closeErr := agent.GracefulClose(); closeErr != nil {
+						t.Errorf("GracefulClose failed: %v", closeErr)
+
+						return
+					}
 					*agentClosed = true
-					closed.Done()
 				}()
 			}
 		}))
@@ -2936,14 +2932,14 @@ func TestAddingCandidatesFromOtherGenerations(t *testing.T) {
 		cand, errCand := NewCandidateHost(&cfg)
 		require.NoError(t, errCand)
 
-		generation := uint64(i) //nolint:gosec
+		generation := uint64(i)
 		err = agent.addCandidate(context.Background(), cand, dummyConn, &generation, false)
 		require.NoError(t, err)
 	}
 
 	actualCandidates, err := agent.GetLocalCandidates()
 	require.NoError(t, err)
-	require.Equal(t, 1, len(actualCandidates), "Only the candidate with a matching generation should be added")
+	require.Len(t, actualCandidates, 1, "Only the candidate with a matching generation should be added")
 
 	ext, ok := actualCandidates[0].GetExtension("generation")
 	require.True(t, ok)
@@ -3002,14 +2998,20 @@ func TestRoleConflict(t *testing.T) {
 
 		go func() {
 			ufrag, pwd, routineErr := bAgent.GetLocalUserCredentials()
-			require.NoError(t, routineErr)
+			if routineErr != nil {
+				t.Errorf("GetLocalUserCredentials failed: %v", routineErr)
+
+				return
+			}
 
 			if doDial {
 				_, routineErr = aAgent.Dial(context.TODO(), ufrag, pwd)
 			} else {
 				_, routineErr = aAgent.Accept(context.TODO(), ufrag, pwd)
 			}
-			require.NoError(t, routineErr)
+			if routineErr != nil {
+				t.Errorf("connect failed: %v", routineErr)
+			}
 		}()
 
 		ufrag, pwd, err := aAgent.GetLocalUserCredentials()
@@ -3037,7 +3039,7 @@ func TestRoleConflict(t *testing.T) {
 	})
 }
 
-func TestRoleConflictErrorResponse(t *testing.T) { //nolint:cyclop
+func TestRoleConflictErrorResponse(t *testing.T) {
 	defer test.CheckRoutines(t)()
 	defer test.TimeOut(30 * time.Second).Stop()
 
@@ -3225,7 +3227,7 @@ func TestAutomaticRenominationWithVNet(t *testing.T) {
 	require.NoError(t, wan.AddNet(net1))
 
 	require.NoError(t, wan.Start())
-	defer wan.Stop() //nolint:errcheck
+	defer func() { _ = wan.Stop() }()
 
 	// Create agents with automatic renomination
 	keepaliveInterval := 100 * time.Millisecond
@@ -3241,11 +3243,11 @@ func TestAutomaticRenominationWithVNet(t *testing.T) {
 		WithAutomaticRenomination(renominationInterval),
 	)
 	require.NoError(t, err)
-	defer agent1.Close() //nolint:errcheck
+	defer agent1.Close()
 	agent2GatherOptions := []GatherOption{WithNetworkTypes([]NetworkType{NetworkTypeUDP4})}
 	agent2, err := NewAgent(WithMulticastDNSMode(MulticastDNSModeDisabled), WithNet(net1), WithKeepaliveInterval(keepaliveInterval), WithCheckInterval(checkInterval))
 	require.NoError(t, err)
-	defer agent2.Close() //nolint:errcheck
+	defer agent2.Close()
 
 	agent2.enableRenomination = true
 	agent2.nominationValueGenerator = DefaultNominationValueGenerator()
@@ -3272,7 +3274,7 @@ func TestAutomaticRenominationRTTImprovement(t *testing.T) {
 	// This test verifies the RTT-based renomination logic
 	agent, err := NewAgent()
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	// Create two pairs with different RTTs
 	localHost1, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "192.168.1.1", Port: 10000, Component: 1})
@@ -3319,7 +3321,7 @@ func TestAutomaticRenominationRelayToDirect(t *testing.T) {
 
 	agent, err := NewAgent()
 	require.NoError(t, err)
-	defer agent.Close() //nolint:errcheck
+	defer agent.Close()
 
 	// Create relay pair
 	localRelay, err := NewCandidateRelay(&CandidateRelayConfig{Network: "udp", Address: "10.0.0.1", Port: 30000, Component: 1, Extensions: []CandidateExtension{{Key: "raddr", Value: "192.168.1.1"}, {Key: "rport", Value: "10000"}}})
@@ -3408,13 +3410,12 @@ func TestAddRemoteCandidateIndependentFromTURNTransportSelection(t *testing.T) {
 		require.NoError(t, err)
 
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
-			accepted := agent.addRemoteCandidate(cand) // nolint:contextcheck
+			accepted := agent.addRemoteCandidate(cand)
 			require.True(t, accepted)
 			require.Len(t, agent.remoteCandidates[NetworkTypeUDP4], 1)
 		}))
 	})
 
-	// nolint:dupl
 	t.Run("accepts UDP host candidate with tcp-only configured network types and TURN/TCP URL", func(t *testing.T) {
 		agentGatherOptions := []GatherOption{WithNetworkTypes([]NetworkType{NetworkTypeTCP4}), WithCandidateTypes([]CandidateType{CandidateTypeRelay}), WithURLs([]*stun.URI{{Scheme: stun.SchemeTypeTURN, Proto: stun.ProtoTypeTCP, Host: "turn.example.com", Port: 3478, Username: "user", Password: "pass"}})}
 		agent, err := NewAgent()
@@ -3428,13 +3429,12 @@ func TestAddRemoteCandidateIndependentFromTURNTransportSelection(t *testing.T) {
 		require.NoError(t, err)
 
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
-			accepted := agent.addRemoteCandidate(cand) // nolint:contextcheck
+			accepted := agent.addRemoteCandidate(cand)
 			require.True(t, accepted)
 			require.Len(t, agent.remoteCandidates[NetworkTypeUDP4], 1)
 		}))
 	})
 
-	// nolint:dupl
 	t.Run("accepts UDP srflx candidate with tcp-only configured network types and TURN/TCP URL", func(t *testing.T) {
 		agentGatherOptions := []GatherOption{WithNetworkTypes([]NetworkType{NetworkTypeTCP4}), WithCandidateTypes([]CandidateType{CandidateTypeRelay}), WithURLs([]*stun.URI{{Scheme: stun.SchemeTypeTURN, Proto: stun.ProtoTypeTCP, Host: "turn.example.com", Port: 3478, Username: "user", Password: "pass"}})}
 		agent, err := NewAgent()
@@ -3448,7 +3448,7 @@ func TestAddRemoteCandidateIndependentFromTURNTransportSelection(t *testing.T) {
 		require.NoError(t, err)
 
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
-			accepted := agent.addRemoteCandidate(cand) // nolint:contextcheck
+			accepted := agent.addRemoteCandidate(cand)
 			require.True(t, accepted)
 			require.Len(t, agent.remoteCandidates[NetworkTypeUDP4], 1)
 		}))
@@ -3467,7 +3467,7 @@ func TestAddRemoteCandidateIndependentFromTURNTransportSelection(t *testing.T) {
 		require.NoError(t, err)
 
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
-			accepted := agent.addRemoteCandidate(cand) // nolint:contextcheck
+			accepted := agent.addRemoteCandidate(cand)
 			require.True(t, accepted)
 			require.Len(t, agent.remoteCandidates[NetworkTypeUDP4], 1)
 		}))
@@ -3481,7 +3481,7 @@ type localAddrTCPMux struct {
 func (m *localAddrTCPMux) Close() error { return nil }
 
 func (m *localAddrTCPMux) GetConnByUfrag(string, bool, net.IP) (net.PacketConn, error) {
-	return nil, nil //nolint:nilnil
+	return nil, nil //nolint:nilnil // test stub returns no connection
 }
 
 func (m *localAddrTCPMux) RemoveConnByUfrag(string) {}
@@ -3751,11 +3751,11 @@ type virtualNet struct {
 }
 
 func (v *virtualNet) close() {
-	v.server.Close() //nolint:errcheck,gosec
-	v.wan.Stop()     //nolint:errcheck,gosec
+	_ = v.server.Close()
+	_ = v.wan.Stop()
 }
 
-func buildVNet(natType0, natType1 *vnet.NATType) (*virtualNet, error) { //nolint:cyclop
+func buildVNet(natType0, natType1 *vnet.NATType) (*virtualNet, error) {
 	loggerFactory := logging.NewDefaultLoggerFactory()
 
 	// WAN
@@ -3893,13 +3893,14 @@ func connectWithVNet(t *testing.T, aAgent, bAgent *Agent, options ...[]GatherOpt
 	require.NoError(t, err)
 
 	accepted := make(chan struct{})
-	var aConn *Conn
+	var (
+		aConn     *Conn
+		acceptErr error
+	)
 
 	go func() {
-		var acceptErr error
+		defer close(accepted)
 		aConn, acceptErr = aAgent.Accept(context.TODO(), bUfrag, bPwd)
-		require.NoError(t, acceptErr)
-		close(accepted)
 	}()
 
 	bConn, err := bAgent.Dial(context.TODO(), aUfrag, aPwd)
@@ -3907,6 +3908,7 @@ func connectWithVNet(t *testing.T, aAgent, bAgent *Agent, options ...[]GatherOpt
 
 	// Ensure accepted
 	<-accepted
+	require.NoError(t, acceptErr)
 
 	return aConn, bConn
 }
@@ -4106,7 +4108,7 @@ func TestConnectivityVNetWithAddressRewriteRuleOptions(t *testing.T) {
 	}
 }
 
-func TestAddressRewriteSystem(t *testing.T) { //nolint:cyclop,maintidx
+func TestAddressRewriteSystem(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
 	natType := &vnet.NATType{Mode: vnet.NATModeNAT1To1}
@@ -4691,9 +4693,9 @@ func TestConsentRevocationIsPairScoped(t *testing.T) {
 			stun.ErrorCodeAttribute{Code: stun.CodeForbidden},
 			stun.NewShortTermIntegrity(agent.remotePwd), stun.Fingerprint)
 		// Unsolicited errors with no remote candidate or pair must be harmless.
-		agent.handleInbound(response, local, remote.addrPort()) //nolint:contextcheck
-		agent.addRemoteCandidate(remote)                        //nolint:contextcheck
-		agent.handleInbound(response, local, remote.addrPort()) //nolint:contextcheck
+		agent.handleInbound(response, local, remote.addrPort())
+		agent.addRemoteCandidate(remote)
+		agent.handleInbound(response, local, remote.addrPort())
 		selected := agent.addPair(local, remote)
 		backup := agent.addPair(other, remote)
 		selected.state, backup.state = CandidatePairStateSucceeded, CandidatePairStateSucceeded
@@ -4706,11 +4708,11 @@ func TestConsentRevocationIsPairScoped(t *testing.T) {
 		agent.sendBindingRequest(request, other, remote)
 
 		// Even a matching transaction from the right remote must arrive on the right local socket.
-		agent.handleInbound(response, local, remote.addrPort()) //nolint:contextcheck
+		agent.handleInbound(response, local, remote.addrPort())
 		require.False(t, backup.consentRevoked)
 		require.Len(t, agent.pendingBindingRequests, 2)
 
-		agent.handleInbound(response, other, remote.addrPort()) //nolint:contextcheck
+		agent.handleInbound(response, other, remote.addrPort())
 		require.Equal(t, CandidatePairStateFailed, backup.state)
 		require.Same(t, selected, agent.getSelectedPair())
 		require.Len(t, agent.pendingBindingRequests, 1)
@@ -4718,10 +4720,10 @@ func TestConsentRevocationIsPairScoped(t *testing.T) {
 		// Late successes, new checks and nominations cannot revive the revoked pair.
 		success := stun.MustBuild(request, stun.BindingSuccess,
 			stun.NewShortTermIntegrity(agent.remotePwd), stun.Fingerprint)
-		agent.handleInbound(success, other, remote.addrPort()) //nolint:contextcheck
+		agent.handleInbound(success, other, remote.addrPort())
 		incoming := stun.MustBuild(stun.BindingRequest, stun.TransactionID,
 			stun.NewUsername(agent.localUfrag+":"+agent.remoteUfrag), stun.NewShortTermIntegrity(agent.localPwd))
-		agent.handleInbound(incoming, other, remote.addrPort()) //nolint:contextcheck
+		agent.handleInbound(incoming, other, remote.addrPort())
 		require.Len(t, packets.sentPackets, 2)
 		forbidden := &stun.Message{Raw: packets.sentPackets[1]}
 		require.NoError(t, forbidden.Decode())
@@ -4740,7 +4742,7 @@ func TestConsentRevocationIsPairScoped(t *testing.T) {
 		// Expired consent also sends 403, before failing the selected connection.
 		selected.state = CandidatePairStateWaiting
 		selected.lastResponseReceivedAt.Store(time.Now().Add(-31 * time.Second))
-		agent.handleInbound(incoming, local, remote.addrPort()) //nolint:contextcheck
+		agent.handleInbound(incoming, local, remote.addrPort())
 		require.Len(t, selectedPackets.sentPackets, 2, "notify the peer before failing the connection")
 		require.Equal(t, ConnectionStateFailed, agent.connectionState)
 	}))

@@ -61,7 +61,7 @@ func mustAddr(t *testing.T, ip net.IP) netip.Addr {
 	t.Helper()
 	addr, ok := netip.AddrFromSlice(ip)
 	if !ok {
-		t.Fatal(ipConvertError{ip}) // nolint
+		t.Fatal(ipConvertError{ip})
 	}
 
 	return addr
@@ -89,7 +89,7 @@ func TestLocalInterfaces_ErrorFromInterfaces(t *testing.T) {
 	require.ErrorIs(t, gotErr, wrapped.retErr)
 	require.Nil(t, ifaces, "expected nil iface slice on error")
 	require.NotNil(t, addrs, "ipAddrs should be a non-nil empty slice")
-	require.Len(t, addrs, 0)
+	require.Empty(t, addrs)
 }
 
 type fixedInterfacesNet struct {
@@ -118,8 +118,8 @@ func TestLocalInterfaces_SkipInterfaceDown(t *testing.T) {
 
 	ifcs, addrs, ierr := localInterfaces(wrapped, nil, nil, nil, false)
 	require.NoError(t, ierr)
-	require.Len(t, ifcs, 0, "down interfaces must be skipped")
-	require.Len(t, addrs, 0, "no addresses should be collected from a down interface")
+	require.Empty(t, ifcs, "down interfaces must be skipped")
+	require.Empty(t, addrs, "no addresses should be collected from a down interface")
 }
 
 func TestLocalInterfaces_SkipLoopbackAddrs_WhenIncludeLoopbackFalse(t *testing.T) {
