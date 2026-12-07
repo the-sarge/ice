@@ -494,19 +494,15 @@ func (a *Agent) gatherCandidatesInternal(ctx context.Context, config *gatherConf
 	for _, t := range config.candidateTypes {
 		switch t {
 		case CandidateTypeHost:
-			wg.Add(1)
-			go func() {
+			wg.Go(func() {
 				a.gatherCandidatesLocal(ctx, config, generation)
-				wg.Done()
-			}()
+			})
 		case CandidateTypeServerReflexive:
 			a.gatherServerReflexiveCandidates(ctx, &wg, config, generation)
 		case CandidateTypeRelay:
-			wg.Add(1)
-			go func() {
+			wg.Go(func() {
 				a.gatherCandidatesRelay(ctx, config, generation)
-				wg.Done()
-			}()
+			})
 		case CandidateTypePeerReflexive, CandidateTypeUnspecified:
 		}
 	}
@@ -518,22 +514,18 @@ func (a *Agent) gatherCandidatesInternal(ctx context.Context, config *gatherConf
 func (a *Agent) gatherServerReflexiveCandidates(ctx context.Context, wg *sync.WaitGroup, config *gatherConfig, generation uint64) {
 	replaceSrflx := a.addressRewriteMapper != nil && a.addressRewriteMapper.shouldReplace(CandidateTypeServerReflexive)
 	if !replaceSrflx {
-		wg.Add(1)
-		go func() {
+		wg.Go(func() {
 			if a.udpMuxSrflx != nil {
 				a.gatherCandidatesSrflxUDPMux(ctx, config.urls, config.networkTypes, generation, config.localUfrag)
 			} else {
 				a.gatherCandidatesSrflx(ctx, config, generation)
 			}
-			wg.Done()
-		}()
+		})
 	}
 	if a.addressRewriteMapper != nil && a.addressRewriteMapper.hasCandidateType(CandidateTypeServerReflexive) {
-		wg.Add(1)
-		go func() {
+		wg.Go(func() {
 			a.gatherCandidatesSrflxMapped(ctx, config, generation)
-			wg.Done()
-		}()
+		})
 	}
 }
 

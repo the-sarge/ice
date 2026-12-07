@@ -91,11 +91,9 @@ func NewTCPMuxDefault(params TCPMuxParams) (*TCPMuxDefault, error) {
 		connsIPv6: map[string]map[ipAddr]*tcpPacketConn{},
 	}
 
-	mux.wg.Add(1)
-	go func() {
-		defer mux.wg.Done()
+	mux.wg.Go(func() {
 		mux.start()
-	}()
+	})
 
 	return mux, nil
 }
@@ -112,11 +110,9 @@ func (m *TCPMuxDefault) start() {
 
 		m.params.Logger.Debugf("Accepted connection from: %s to %s", conn.RemoteAddr(), conn.LocalAddr())
 
-		m.wg.Add(1)
-		go func() {
-			defer m.wg.Done()
+		m.wg.Go(func() {
 			m.handleConn(conn)
-		}()
+		})
 	}
 }
 
@@ -188,12 +184,10 @@ func (m *TCPMuxDefault) createConn(ufrag string, isIPv6 bool, local net.IP, from
 	connKey := ipAddr(local.String())
 	conns[connKey] = conn
 
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	m.wg.Go(func() {
 		<-conn.CloseChannel()
 		m.removeConnByUfragAndLocalHost(ufrag, connKey)
-	}()
+	})
 
 	return conn, nil
 }
@@ -268,7 +262,7 @@ func (m *TCPMuxDefault) handleConn(conn net.Conn) {
 		return
 	}
 
-	ufrag := strings.Split(string(attr), ":")[0]
+	ufrag, _, _ := strings.Cut(string(attr), ":")
 	m.params.Logger.Debugf("Ufrag: %s", ufrag)
 
 	host, _, err := net.SplitHostPort(conn.RemoteAddr().String())

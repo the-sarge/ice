@@ -53,14 +53,12 @@ func TestRandomGeneratorCollision(t *testing.T) {
 				rands := make([]string, 0, num)
 
 				for range num {
-					wg.Add(1)
-					go func() {
+					wg.Go(func() {
 						r := testCase.gen(t)
 						mu.Lock()
 						rands = append(rands, r)
 						mu.Unlock()
-						wg.Done()
-					}()
+					})
 				}
 				wg.Wait()
 

@@ -234,7 +234,7 @@ func TestActiveTCP_Respect_NetworkTypes(t *testing.T) {
 	_, port, err := net.SplitHostPort(tcpListener.Addr().String())
 	require.NoError(t, err)
 
-	var incomingTCPCount uint64
+	var incomingTCPCount atomic.Uint64
 	go func() {
 		for {
 			conn, listenErr := tcpListener.Accept()
@@ -245,7 +245,7 @@ func TestActiveTCP_Respect_NetworkTypes(t *testing.T) {
 			if closeErr := conn.Close(); closeErr != nil {
 				t.Errorf("failed to close accepted TCP connection: %v", closeErr)
 			}
-			atomic.AddUint64(&incomingTCPCount, ^uint64(0))
+			incomingTCPCount.Add(^uint64(0))
 		}
 	}()
 	cfgGatherOptions := []GatherOption{WithNetworkTypes([]NetworkType{NetworkTypeUDP4, NetworkTypeUDP6, NetworkTypeTCP6})}
@@ -284,7 +284,7 @@ func TestActiveTCP_Respect_NetworkTypes(t *testing.T) {
 
 	<-isConnected
 	require.NoError(t, tcpListener.Close())
-	require.Equal(t, uint64(0), atomic.LoadUint64(&incomingTCPCount))
+	require.Equal(t, uint64(0), incomingTCPCount.Load())
 }
 
 func TestNewActiveTCPConn_LocalAddrError_EarlyReturn(t *testing.T) {

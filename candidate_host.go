@@ -40,17 +40,15 @@ func NewCandidateHost(config *CandidateHostConfig) (*CandidateHost, error) {
 	}
 
 	candidateHost := &CandidateHost{
-		candidateBase: candidateBase{
-			id:                 candidateID,
-			networkType:        networkType,
-			address:            config.Address,
-			candidateType:      CandidateTypeHost,
-			component:          config.Component,
-			port:               config.Port,
-			foundationOverride: config.Foundation,
-			priorityOverride:   config.Priority,
-			isLocationTracked:  config.IsLocationTracked,
-		},
+		id:                 candidateID,
+		networkType:        networkType,
+		address:            config.Address,
+		candidateType:      CandidateTypeHost,
+		component:          config.Component,
+		port:               config.Port,
+		foundationOverride: config.Foundation,
+		priorityOverride:   config.Priority,
+		isLocationTracked:  config.IsLocationTracked,
 	}
 
 	if err := candidateHost.SetExtensions(config.Extensions); err != nil {

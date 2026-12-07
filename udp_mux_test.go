@@ -92,11 +92,9 @@ func TestUDPMux(t *testing.T) {
 			wg := sync.WaitGroup{}
 			var muxErr error
 
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				muxErr = testMuxConnection(udpMux, muxNet, subTest, "ufrag1")
-			}()
+			})
 			err2 := testMuxConnection(udpMux, muxNet, subTest, "ufrag2")
 
 			wg.Wait()
