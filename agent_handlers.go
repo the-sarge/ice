@@ -20,8 +20,12 @@ func (a *Agent) OnSelectedCandidatePairChange(f func(Candidate, Candidate)) erro
 	return nil
 }
 
-// OnCandidate sets a handler that is fired when new candidates gathered. When
-// the gathering process complete the last candidate is nil.
+// OnCandidate sets a handler that is fired when new candidates are gathered.
+// A gathering pass that reaches completion queues a nil candidate; superseding
+// an unfinished pass suppresses its nil completion notification. Already queued
+// candidates and nil completion notifications are delivered in FIFO order and
+// may arrive after a later Gather call returns. A nil notification does not
+// identify which Gather call produced it.
 func (a *Agent) OnCandidate(f func(Candidate)) error {
 	a.onCandidateHdlr.Store(f)
 
