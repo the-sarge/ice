@@ -97,9 +97,10 @@ func TestUDPMux(t *testing.T) {
 				defer wg.Done()
 				muxErr = testMuxConnection(udpMux, muxNet, subTest, "ufrag1")
 			}()
-			require.NoError(t, testMuxConnection(udpMux, muxNet, subTest, "ufrag2"))
+			err2 := testMuxConnection(udpMux, muxNet, subTest, "ufrag2")
 
 			wg.Wait()
+			require.NoError(t, err2)
 			require.NoError(t, muxErr)
 
 			require.NoError(t, udpMux.Close())

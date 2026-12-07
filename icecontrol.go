@@ -11,7 +11,7 @@ import (
 
 // tiebreaker is common helper for ICE-{CONTROLLED,CONTROLLING}
 // and represents the so-called tiebreaker number.
-type tiebreaker uint64 //nolint:recvcheck // stun.Setter uses value receiver; stun.Getter requires pointer receiver
+type tiebreaker uint64 //nolint:recvcheck // value receiver encodes tiebreaker; pointer receiver decodes into it
 
 const tiebreakerSize = 8 // 64 bit
 

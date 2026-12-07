@@ -313,11 +313,13 @@ func TestAgentRenominateCandidate(t *testing.T) {
 			},
 		} {
 			oldSlot := agent.getSelector().PendingNomination()
+			var renominateErr error
 			require.NoError(t, agent.loop.Run(t.Context(), func(context.Context) {
 				invalidate()
 				oldSlot.Store(&pendingNomination{local: local, remote: remote})
-				require.NoError(t, agent.RenominateCandidate(local, remote))
+				renominateErr = agent.RenominateCandidate(local, remote)
 			}))
+			require.NoError(t, renominateErr)
 			require.Eventually(t, func() bool {
 				return agent.getSelector().PendingNomination().Load() == nil
 			}, time.Second, 10*time.Millisecond)
@@ -369,18 +371,34 @@ func TestAgentRenominateCandidate(t *testing.T) {
 		conn := &mockPacketConnWithCapture{}
 		localHost.conn = conn
 
+		var (
+			queueErr      error
+			renominateErr error
+			pending       *pendingNomination
+			pendingReqs   int
+		)
 		require.NoError(t, agent.loop.Run(t.Context(), func(context.Context) {
 			pair := agent.addPair(local, remote)
 			pair.state = CandidatePairStateSucceeded
-			require.NoError(t, agent.RenominateCandidate(local, remote))
+			queueErr = agent.RenominateCandidate(local, remote)
+			if queueErr != nil {
+				return
+			}
 			pair.state = CandidatePairStateFailed
 
 			slot := agent.getSelector().PendingNomination()
-			require.NoError(t, agent.renominateCandidate(slot))
-			assert.Nil(t, slot.Load())
-			assert.Empty(t, agent.pendingBindingRequests)
-			assert.Empty(t, conn.sentPackets)
+			renominateErr = agent.renominateCandidate(slot)
+			if renominateErr != nil {
+				return
+			}
+			pending = slot.Load()
+			pendingReqs = len(agent.pendingBindingRequests)
 		}))
+		require.NoError(t, queueErr)
+		require.NoError(t, renominateErr)
+		assert.Nil(t, pending)
+		assert.Zero(t, pendingReqs)
+		assert.Empty(t, conn.sentPackets)
 	})
 
 	t.Run("renomination with non-existent candidate pair is dropped", func(t *testing.T) {

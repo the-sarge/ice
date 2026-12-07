@@ -101,13 +101,14 @@ func main() {
 			return
 		}
 
-		_, err = http.PostForm(fmt.Sprintf("http://localhost:%d/remoteCandidate", remoteHTTPPort), //nolint:bodyclose,noctx // local example signaling request
+		resp, postErr := http.PostForm(fmt.Sprintf("http://localhost:%d/remoteCandidate", remoteHTTPPort), //nolint:noctx // local example signaling request
 			url.Values{
 				"candidate": {c.Marshal()},
 			})
-		if err != nil {
-			panic(err)
+		if postErr != nil {
+			panic(postErr)
 		}
+		_ = resp.Body.Close()
 	}); err != nil {
 		panic(err)
 	}
@@ -129,7 +130,7 @@ func main() {
 		panic(err)
 	}
 
-	_, err = http.PostForm(fmt.Sprintf("http://localhost:%d/remoteAuth", remoteHTTPPort), //nolint:bodyclose,noctx // local example signaling request
+	resp, err := http.PostForm(fmt.Sprintf("http://localhost:%d/remoteAuth", remoteHTTPPort), //nolint:noctx // local example signaling request
 		url.Values{
 			"ufrag": {localUfrag},
 			"pwd":   {localPwd},
@@ -137,6 +138,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	_ = resp.Body.Close()
 
 	remoteUfrag := <-remoteAuthChannel
 	remotePwd := <-remoteAuthChannel

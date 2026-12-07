@@ -1311,8 +1311,8 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig,
 							return
 						}
 
-						relAddr = conn.LocalAddr().(*net.TCPAddr).IP.String() //nolint:forcetypeassert // TCP socket LocalAddr is *net.TCPAddr
-						relPort = conn.LocalAddr().(*net.TCPAddr).Port        //nolint:forcetypeassert // TCP socket LocalAddr is *net.TCPAddr
+						relAddr = conn.LocalAddr().(*net.TCPAddr).IP.String() //nolint:forcetypeassert // assumes custom proxy dialer LocalAddr returns *net.TCPAddr
+						relPort = conn.LocalAddr().(*net.TCPAddr).Port        //nolint:forcetypeassert // assumes custom proxy dialer LocalAddr returns *net.TCPAddr
 						switch url.Scheme {
 						case stun.SchemeTypeTURN:
 							relayProtocol = tcp

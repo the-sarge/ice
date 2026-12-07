@@ -253,6 +253,14 @@ func connect(tb testing.TB, aAgent, bAgent *Agent, options ...[]GatherOption) (*
 
 func connectGathered(tb testing.TB, aAgent, bAgent *Agent) (*Conn, *Conn) {
 	tb.Helper()
+	bUfrag, bPwd, err := bAgent.GetLocalUserCredentials()
+	require.NoError(tb, err)
+	aUfrag, aPwd, err := aAgent.GetLocalUserCredentials()
+	require.NoError(tb, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
 	accepted := make(chan struct{})
 	var (
 		aConn     *Conn
@@ -261,21 +269,22 @@ func connectGathered(tb testing.TB, aAgent, bAgent *Agent) (*Conn, *Conn) {
 
 	go func() {
 		defer close(accepted)
-		bUfrag, bPwd, credErr := bAgent.GetLocalUserCredentials()
-		if credErr != nil {
-			acceptErr = credErr
-
-			return
+		aConn, acceptErr = aAgent.Accept(ctx, bUfrag, bPwd)
+		if acceptErr != nil {
+			cancel()
 		}
-		aConn, acceptErr = aAgent.Accept(context.TODO(), bUfrag, bPwd)
 	}()
-	aUfrag, aPwd, err := aAgent.GetLocalUserCredentials()
-	require.NoError(tb, err)
-	bConn, err := bAgent.Dial(context.TODO(), aUfrag, aPwd)
-	require.NoError(tb, err)
+	bConn, dialErr := bAgent.Dial(ctx, aUfrag, aPwd)
+	if dialErr != nil {
+		cancel()
+	}
 
 	// Ensure accepted
 	<-accepted
+	if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) {
+		require.NoError(tb, acceptErr)
+	}
+	require.NoError(tb, dialErr)
 	require.NoError(tb, acceptErr)
 
 	return aConn, bConn

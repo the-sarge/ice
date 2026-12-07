@@ -7,6 +7,7 @@ package ice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -851,19 +852,37 @@ func TestConnectivityOnStartup(t *testing.T) {
 			}
 		}))
 
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
 		var acceptErr error
 		go func() {
 			defer close(accepted)
-			aConn, acceptErr = aAgent.Accept(context.TODO(), bUfrag, bPwd)
+			aConn, acceptErr = aAgent.Accept(ctx, bUfrag, bPwd)
+			if acceptErr != nil {
+				cancel()
+			}
 		}()
 
-		<-accepting
+		select {
+		case <-accepting:
+		case <-accepted:
+			require.NoError(t, acceptErr)
+		case <-ctx.Done():
+			require.FailNow(t, "timed out waiting for ConnectionStateChecking")
+		}
 
-		bConn, err := bAgent.Dial(context.TODO(), aUfrag, aPwd)
-		require.NoError(t, err)
+		bConn, dialErr := bAgent.Dial(ctx, aUfrag, aPwd)
+		if dialErr != nil {
+			cancel()
+		}
 
 		// Ensure accepted
 		<-accepted
+		if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) {
+			require.NoError(t, acceptErr)
+		}
+		require.NoError(t, dialErr)
 		require.NoError(t, acceptErr)
 
 		return aConn, bConn
@@ -1751,13 +1770,13 @@ func TestConnectionStateFailedDeleteAllCandidates(t *testing.T) {
 	require.NoError(t, bAgent.Close())
 	<-isFailed
 
-	done := make(chan struct{})
+	var remoteCount, localCount int
 	require.NoError(t, aAgent.loop.Run(context.Background(), func(context.Context) {
-		require.Empty(t, aAgent.remoteCandidates)
-		require.Empty(t, aAgent.localCandidates)
-		close(done)
+		remoteCount = len(aAgent.remoteCandidates)
+		localCount = len(aAgent.localCandidates)
 	}))
-	<-done
+	require.Zero(t, remoteCount)
+	require.Zero(t, localCount)
 }
 
 // Assert that the ICE Agent can go directly from Connecting -> Failed on both sides.
@@ -3892,6 +3911,9 @@ func connectWithVNet(t *testing.T, aAgent, bAgent *Agent, options ...[]GatherOpt
 	bUfrag, bPwd, err := bAgent.GetLocalUserCredentials()
 	require.NoError(t, err)
 
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
 	accepted := make(chan struct{})
 	var (
 		aConn     *Conn
@@ -3900,14 +3922,23 @@ func connectWithVNet(t *testing.T, aAgent, bAgent *Agent, options ...[]GatherOpt
 
 	go func() {
 		defer close(accepted)
-		aConn, acceptErr = aAgent.Accept(context.TODO(), bUfrag, bPwd)
+		aConn, acceptErr = aAgent.Accept(ctx, bUfrag, bPwd)
+		if acceptErr != nil {
+			cancel()
+		}
 	}()
 
-	bConn, err := bAgent.Dial(context.TODO(), aUfrag, aPwd)
-	require.NoError(t, err)
+	bConn, dialErr := bAgent.Dial(ctx, aUfrag, aPwd)
+	if dialErr != nil {
+		cancel()
+	}
 
 	// Ensure accepted
 	<-accepted
+	if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) {
+		require.NoError(t, acceptErr)
+	}
+	require.NoError(t, dialErr)
 	require.NoError(t, acceptErr)
 
 	return aConn, bConn

@@ -75,9 +75,10 @@ func TestMultiUDPMux(t *testing.T) {
 		err2 = testMultiUDPMuxConnections(udpMuxMulti, stdNet, nil, "ufrag2", udp4)
 	}()
 
-	require.NoError(t, testMultiUDPMuxConnections(udpMuxMulti, stdNet, nil, "ufrag3", udp6))
+	err3 := testMultiUDPMuxConnections(udpMuxMulti, stdNet, nil, "ufrag3", udp6)
 
 	wg.Wait()
+	require.NoError(t, err3)
 	require.NoError(t, err1)
 	require.NoError(t, err2)
 

@@ -6,6 +6,7 @@
 package ice
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -44,20 +45,22 @@ func sendUntilDone(t *testing.T, writingConn, readingConn net.Conn, maxAttempts 
 	testMessage := []byte("Hello World")
 	testBuffer := make([]byte, len(testMessage))
 
-	readDone, readDoneCancel := context.WithCancel(context.Background())
+	type readOutcome struct {
+		err     error
+		matched bool
+	}
+	readResult := make(chan readOutcome, 1)
 	go func() {
 		_, err := readingConn.Read(testBuffer)
 		if errors.Is(err, io.EOF) {
 			return
 		}
 		if err != nil {
-			t.Errorf("readingConn.Read failed: %v", err)
+			readResult <- readOutcome{err: err}
 
 			return
 		}
-		assert.Equal(t, testMessage, testBuffer)
-
-		readDoneCancel()
+		readResult <- readOutcome{matched: bytes.Equal(testMessage, testBuffer)}
 	}()
 
 	attempts := 0
@@ -71,7 +74,14 @@ func sendUntilDone(t *testing.T, writingConn, readingConn net.Conn, maxAttempts 
 			_, err := writingConn.Write(testMessage)
 			require.NoError(t, err)
 			attempts++
-		case <-readDone.Done():
+		case res := <-readResult:
+			require.NoError(t, res.err)
+			if !res.matched {
+				t.Errorf("received payload %q does not match expected %q", testBuffer, testMessage)
+
+				return false
+			}
+
 			return true
 		}
 	}

@@ -167,13 +167,14 @@ func main() {
 
 		fmt.Printf("Local candidate: %s\n", c)
 
-		_, err = http.PostForm("http://"+net.JoinHostPort(remoteHTTPAddr, strconv.Itoa(remoteHTTPPort))+"/remoteCandidate", //nolint:bodyclose,noctx // local example signaling request
+		resp, postErr := http.PostForm("http://"+net.JoinHostPort(remoteHTTPAddr, strconv.Itoa(remoteHTTPPort))+"/remoteCandidate", //nolint:noctx // local example signaling request
 			url.Values{
 				"candidate": {c.Marshal()},
 			})
-		if err != nil {
-			panic(err)
+		if postErr != nil {
+			panic(postErr)
 		}
+		_ = resp.Body.Close()
 	}); err != nil {
 		panic(err)
 	}
@@ -210,7 +211,7 @@ func main() {
 		panic(err)
 	}
 
-	_, err = http.PostForm("http://"+net.JoinHostPort(remoteHTTPAddr, strconv.Itoa(remoteHTTPPort))+"/remoteAuth", //nolint:bodyclose,noctx // local example signaling request
+	resp, err := http.PostForm("http://"+net.JoinHostPort(remoteHTTPAddr, strconv.Itoa(remoteHTTPPort))+"/remoteAuth", //nolint:noctx // local example signaling request
 		url.Values{
 			"ufrag": {localUfrag},
 			"pwd":   {localPwd},
@@ -218,6 +219,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	_ = resp.Body.Close()
 
 	remoteUfrag := <-remoteAuthChannel
 	remotePwd := <-remoteAuthChannel

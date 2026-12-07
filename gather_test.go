@@ -2253,9 +2253,7 @@ func TestGatherCandidatesLocalHostErrorPaths(t *testing.T) {
 
 		agent.gatherCandidatesLocal(context.Background(), mustGatherConfigForAgent(t, agent, WithNetworkTypes([]NetworkType{NetworkTypeUDP4})), agent.gatherGeneration)
 
-		_ = agent.loop.Run(agent.loop, func(context.Context) {
-			assert.Empty(t, agent.localCandidates[NetworkTypeUDP4])
-		})
+		require.Empty(t, agent.localCandidates[NetworkTypeUDP4])
 	})
 }
 

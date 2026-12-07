@@ -19,7 +19,9 @@ func TestRunReturnsErrClosedWhenLoopClosing(t *testing.T) {
 
 	blockStarted := make(chan struct{})
 	releaseBlock := make(chan struct{})
+	blockDone := make(chan struct{})
 	go func() {
+		defer close(blockDone)
 		_ = loop.Run(context.Background(), func(context.Context) {
 			close(blockStarted)
 			<-releaseBlock
@@ -43,11 +45,14 @@ func TestRunReturnsErrClosedWhenLoopClosing(t *testing.T) {
 		close(closeDone)
 	}()
 
+	var (
+		gotErr   error
+		gotReply bool
+	)
 	select {
-	case err := <-errCh:
-		require.ErrorIs(t, err, ErrClosed)
+	case gotErr = <-errCh:
+		gotReply = true
 	case <-time.After(time.Second):
-		assert.Fail(t, "Run did not return after loop close")
 	}
 
 	close(releaseBlock)
@@ -58,6 +63,14 @@ func TestRunReturnsErrClosedWhenLoopClosing(t *testing.T) {
 		assert.Fail(t, "Close did not return")
 	}
 
+	select {
+	case <-blockDone:
+	case <-time.After(time.Second):
+		assert.Fail(t, "first Run did not return")
+	}
+
+	require.True(t, gotReply, "Run did not return after loop close")
+	require.ErrorIs(t, gotErr, ErrClosed)
 	assert.False(t, secondRan.Load(), "second task should not excute after loop is closed")
 }
 
