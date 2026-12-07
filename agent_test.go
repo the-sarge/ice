@@ -870,6 +870,12 @@ func TestConnectivityOnStartup(t *testing.T) {
 		select {
 		case <-accepting:
 		case <-accepted:
+			if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) && !errors.Is(acceptErr, ErrCanceledByCaller) {
+				require.NoError(t, acceptErr)
+			}
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				require.FailNow(t, "timed out waiting for ConnectionStateChecking")
+			}
 			require.NoError(t, acceptErr)
 		case <-ctx.Done():
 			<-accepted
