@@ -682,6 +682,329 @@ func TestConn_WriteToPair_Success(t *testing.T) {
 	require.Equal(t, testData, buf[:n])
 }
 
+type blockingPacketConn struct {
+	deadlinePacketConn
+	started     chan struct{}
+	release     chan struct{}
+	startOnce   sync.Once
+	releaseOnce sync.Once
+}
+
+func (c *blockingPacketConn) WriteTo(b []byte, _ net.Addr) (int, error) {
+	c.startOnce.Do(func() {
+		close(c.started)
+	})
+	<-c.release
+
+	return len(b), nil
+}
+
+func (c *blockingPacketConn) unblock() {
+	c.releaseOnce.Do(func() {
+		close(c.release)
+	})
+}
+
+func setupPeerReflexiveReplacementPair(
+	t *testing.T,
+	conn net.PacketConn,
+) (*Agent, *Conn, *CandidatePair, *CandidateHost) {
+	t.Helper()
+
+	agent, err := NewAgent(WithMulticastDNSMode(MulticastDNSModeDisabled))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, agent.Close())
+	})
+
+	local, err := NewCandidateHost(&CandidateHostConfig{
+		Network:   "udp",
+		Address:   "192.168.0.2",
+		Port:      777,
+		Component: ComponentRTP,
+	})
+	require.NoError(t, err)
+	local.conn = conn
+
+	prflx, err := NewCandidatePeerReflexive(&CandidatePeerReflexiveConfig{
+		Network:   "udp",
+		Address:   "172.17.0.3",
+		Port:      999,
+		Component: ComponentRTP,
+	})
+	require.NoError(t, err)
+
+	var oldPair *CandidatePair
+	require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) {
+		agent.localCandidates[local.NetworkType()] = []Candidate{local}
+		require.True(t, agent.addRemoteCandidate(prflx))
+		oldPair = agent.findPair(local, prflx)
+		require.NotNil(t, oldPair)
+		oldPair.state = CandidatePairStateSucceeded
+		agent.setSelectedPair(oldPair)
+	}))
+
+	host, err := NewCandidateHost(&CandidateHostConfig{
+		Network:   "udp",
+		Address:   "172.17.0.3",
+		Port:      999,
+		Component: ComponentRTP,
+	})
+	require.NoError(t, err)
+
+	return agent, &Conn{agent: agent}, oldPair, host
+}
+
+func TestConnWriteToPairRetainsAccountingAcrossRemoteReplacement(t *testing.T) {
+	t.Cleanup(test.CheckRoutines(t))
+	defer test.TimeOut(10 * time.Second).Stop()
+
+	blockingConn := &blockingPacketConn{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	agent, conn, oldPair, signaledHost := setupPeerReflexiveReplacementPair(t, blockingConn)
+	pairID := oldPair.ID()
+
+	var writeRes struct {
+		n   int
+		err error
+	}
+	done := make(chan struct{})
+	defer func() {
+		blockingConn.unblock()
+		<-done
+	}()
+
+	go func() {
+		defer close(done)
+		writeRes.n, writeRes.err = conn.WriteToPair(pairID, []byte("abc"))
+	}()
+
+	<-blockingConn.started
+
+	require.NoError(t, agent.AddRemoteCandidate(signaledHost))
+	require.Eventually(t, func() bool {
+		infos := conn.GetCandidatePairsInfo()
+
+		return len(infos) == 1 && infos[0].ID == pairID && infos[0].RemoteCandidateType == CandidateTypeHost
+	}, time.Second, 5*time.Millisecond)
+
+	beforeStats, ok := agent.GetSelectedCandidatePairStats()
+	require.True(t, ok)
+	require.Equal(t, signaledHost.ID(), beforeStats.RemoteCandidateID)
+	require.Zero(t, beforeStats.PacketsSent)
+	require.Zero(t, beforeStats.BytesSent)
+	require.True(t, beforeStats.LastPacketSentTimestamp.IsZero())
+
+	blockingConn.unblock()
+	<-done
+	require.NoError(t, writeRes.err)
+	require.Equal(t, 3, writeRes.n)
+
+	afterStats, ok := agent.GetSelectedCandidatePairStats()
+	require.True(t, ok)
+	require.Equal(t, signaledHost.ID(), afterStats.RemoteCandidateID)
+	require.Equal(t, uint64(1), afterStats.PacketsSent)
+	require.Equal(t, uint64(3), afterStats.BytesSent)
+	require.False(t, afterStats.LastPacketSentTimestamp.IsZero())
+	require.Equal(t, CandidateTypePeerReflexive, oldPair.Remote.Type())
+}
+
+func TestConnWriteRetainsAccountingAcrossRemoteReplacement(t *testing.T) {
+	t.Cleanup(test.CheckRoutines(t))
+	defer test.TimeOut(10 * time.Second).Stop()
+
+	blockingConn := &blockingPacketConn{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	agent, conn, oldPair, signaledHost := setupPeerReflexiveReplacementPair(t, blockingConn)
+	pairID := oldPair.ID()
+
+	var writeRes struct {
+		n   int
+		err error
+	}
+	done := make(chan struct{})
+	defer func() {
+		blockingConn.unblock()
+		<-done
+	}()
+
+	go func() {
+		defer close(done)
+		writeRes.n, writeRes.err = conn.Write([]byte("xyz"))
+	}()
+
+	<-blockingConn.started
+
+	require.NoError(t, agent.AddRemoteCandidate(signaledHost))
+	require.Eventually(t, func() bool {
+		infos := conn.GetCandidatePairsInfo()
+
+		return len(infos) == 1 && infos[0].ID == pairID && infos[0].RemoteCandidateType == CandidateTypeHost
+	}, time.Second, 5*time.Millisecond)
+
+	blockingConn.unblock()
+	<-done
+	require.NoError(t, writeRes.err)
+	require.Equal(t, 3, writeRes.n)
+	require.Equal(t, uint64(3), conn.BytesSent())
+
+	afterStats, ok := agent.GetSelectedCandidatePairStats()
+	require.True(t, ok)
+	require.Equal(t, signaledHost.ID(), afterStats.RemoteCandidateID)
+	require.Equal(t, uint64(1), afterStats.PacketsSent)
+	require.Equal(t, uint64(3), afterStats.BytesSent)
+	require.False(t, afterStats.LastPacketSentTimestamp.IsZero())
+	require.Equal(t, CandidateTypePeerReflexive, oldPair.Remote.Type())
+}
+
+func TestCandidatePairReceiveAccountingAcrossRemoteReplacement(t *testing.T) {
+	t.Cleanup(test.CheckRoutines(t))
+	defer test.TimeOut(10 * time.Second).Stop()
+
+	agent, conn, oldPair, signaledHost := setupPeerReflexiveReplacementPair(t, &discardPacketConn{})
+	pairID := oldPair.ID()
+
+	require.NoError(t, agent.AddRemoteCandidate(signaledHost))
+	require.Eventually(t, func() bool {
+		infos := conn.GetCandidatePairsInfo()
+
+		return len(infos) == 1 && infos[0].ID == pairID && infos[0].RemoteCandidateType == CandidateTypeHost
+	}, time.Second, 5*time.Millisecond)
+
+	// Credit receive traffic through the retained pre-replacement view.
+	oldPair.UpdatePacketReceived(7)
+
+	stats, ok := agent.GetSelectedCandidatePairStats()
+	require.True(t, ok)
+	require.Equal(t, signaledHost.ID(), stats.RemoteCandidateID)
+	require.Equal(t, uint64(1), stats.PacketsReceived)
+	require.Equal(t, uint64(7), stats.BytesReceived)
+	require.False(t, stats.LastPacketReceivedTimestamp.IsZero())
+	require.Equal(t, CandidateTypePeerReflexive, oldPair.Remote.Type())
+
+	// Detached view from GetSelectedCandidatePair retains an independent history.
+	detached, err := agent.GetSelectedCandidatePair()
+	require.NoError(t, err)
+	require.NotNil(t, detached)
+	require.Zero(t, detached.PacketsReceived())
+	require.Zero(t, detached.BytesReceived())
+	detached.UpdatePacketReceived(11)
+	require.Equal(t, uint64(1), detached.PacketsReceived())
+	require.Equal(t, uint64(11), detached.BytesReceived())
+
+	afterDetachedStats, ok := agent.GetSelectedCandidatePairStats()
+	require.True(t, ok)
+	require.Equal(t, uint64(1), afterDetachedStats.PacketsReceived)
+	require.Equal(t, uint64(7), afterDetachedStats.BytesReceived)
+}
+
+func TestRemoteReplacementPreservesQueuedSelectionCallbacksFIFO(t *testing.T) {
+	t.Cleanup(test.CheckRoutines(t))
+	defer test.TimeOut(10 * time.Second).Stop()
+
+	agent, err := NewAgent(WithMulticastDNSMode(MulticastDNSModeDisabled))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, agent.Close())
+	})
+
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	unblockFirst := func() {
+		releaseOnce.Do(func() {
+			close(releaseFirst)
+		})
+	}
+	defer unblockFirst()
+
+	var (
+		mu              sync.Mutex
+		observedRemotes []Candidate
+		secondDone      = make(chan struct{})
+	)
+
+	require.NoError(t, agent.OnSelectedCandidatePairChange(func(_ Candidate, remote Candidate) {
+		mu.Lock()
+		callIndex := len(observedRemotes)
+		mu.Unlock()
+
+		if callIndex == 0 {
+			close(firstStarted)
+			<-releaseFirst
+		}
+
+		mu.Lock()
+		observedRemotes = append(observedRemotes, remote)
+		count := len(observedRemotes)
+		mu.Unlock()
+
+		if count == 2 {
+			close(secondDone)
+		}
+	}))
+
+	local, err := NewCandidateHost(&CandidateHostConfig{
+		Network:   "udp",
+		Address:   "192.168.0.2",
+		Port:      777,
+		Component: ComponentRTP,
+	})
+	require.NoError(t, err)
+	local.conn = &discardPacketConn{}
+
+	prflx, err := NewCandidatePeerReflexive(&CandidatePeerReflexiveConfig{
+		Network:   "udp",
+		Address:   "172.17.0.3",
+		Port:      999,
+		Component: ComponentRTP,
+	})
+	require.NoError(t, err)
+
+	var oldPair *CandidatePair
+	require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) {
+		agent.localCandidates[local.NetworkType()] = []Candidate{local}
+		require.True(t, agent.addRemoteCandidate(prflx))
+		oldPair = agent.findPair(local, prflx)
+		require.NotNil(t, oldPair)
+		oldPair.state = CandidatePairStateSucceeded
+		agent.setSelectedPair(oldPair)
+	}))
+
+	<-firstStarted
+
+	signaledHost, err := NewCandidateHost(&CandidateHostConfig{
+		Network:   "udp",
+		Address:   "172.17.0.3",
+		Port:      999,
+		Component: ComponentRTP,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, agent.AddRemoteCandidate(signaledHost))
+	require.Eventually(t, func() bool {
+		sp := agent.getSelectedPair()
+
+		return sp != nil && sp != oldPair && sp.Remote == signaledHost
+	}, time.Second, 5*time.Millisecond)
+
+	unblockFirst()
+	<-secondDone
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, observedRemotes, 2)
+	require.Equal(t, prflx, observedRemotes[0])
+	require.Equal(t, CandidateTypePeerReflexive, observedRemotes[0].Type())
+	require.Equal(t, signaledHost, observedRemotes[1])
+	require.Equal(t, CandidateTypeHost, observedRemotes[1].Type())
+	require.Equal(t, prflx, oldPair.Remote)
+}
+
 // TestUDPConnReadWriteDoesNotAllocate pins the data path at zero heap
 // allocations per packet in both directions: Conn.Write on one agent through
 // real UDP sockets to Conn.Read on the other.

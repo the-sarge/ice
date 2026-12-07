@@ -125,3 +125,63 @@ func TestCandidatePairPacketTimestamps(t *testing.T) {
 	require.WithinDuration(t, now, pair.LastPacketSentAt(), 10*time.Millisecond)
 	require.WithinDuration(t, now, pair.LastPacketReceivedAt(), 10*time.Millisecond)
 }
+
+func TestCandidatePairTrafficZeroAndFreshIsolation(t *testing.T) {
+	var zeroA, zeroB CandidatePair
+
+	require.Zero(t, zeroA.PacketsSent())
+	require.Zero(t, zeroA.PacketsReceived())
+	require.Zero(t, zeroA.BytesSent())
+	require.Zero(t, zeroA.BytesReceived())
+	require.True(t, zeroA.LastPacketSentAt().IsZero())
+	require.True(t, zeroA.LastPacketReceivedAt().IsZero())
+
+	// Nonpositive updates remain no-ops on zero values.
+	zeroA.UpdatePacketSent(0)
+	zeroA.UpdatePacketSent(-5)
+	zeroA.UpdatePacketReceived(0)
+	zeroA.UpdatePacketReceived(-3)
+	require.Zero(t, zeroA.PacketsSent())
+	require.Zero(t, zeroA.PacketsReceived())
+	require.Zero(t, zeroA.BytesSent())
+	require.Zero(t, zeroA.BytesReceived())
+	require.True(t, zeroA.LastPacketSentAt().IsZero())
+	require.True(t, zeroA.LastPacketReceivedAt().IsZero())
+
+	zeroA.UpdatePacketSent(4)
+	zeroA.UpdatePacketReceived(9)
+	require.Equal(t, uint64(1), zeroA.PacketsSent())
+	require.Equal(t, uint64(4), zeroA.BytesSent())
+	require.Equal(t, uint64(1), zeroA.PacketsReceived())
+	require.Equal(t, uint64(9), zeroA.BytesReceived())
+	require.False(t, zeroA.LastPacketSentAt().IsZero())
+	require.False(t, zeroA.LastPacketReceivedAt().IsZero())
+
+	// Distinct zero-value pairs stay independent.
+	require.Zero(t, zeroB.PacketsSent())
+	require.Zero(t, zeroB.PacketsReceived())
+	require.Zero(t, zeroB.BytesSent())
+	require.Zero(t, zeroB.BytesReceived())
+	require.True(t, zeroB.LastPacketSentAt().IsZero())
+	require.True(t, zeroB.LastPacketReceivedAt().IsZero())
+
+	// Distinct fresh live pairs start independent traffic histories.
+	freshA := newCandidatePair(hostCandidate(), hostCandidate(), true)
+	freshB := newCandidatePair(hostCandidate(), hostCandidate(), true)
+	freshA.UpdatePacketSent(12)
+	freshA.UpdatePacketReceived(15)
+	freshB.UpdatePacketSent(0)
+	freshB.UpdatePacketReceived(-1)
+
+	require.Equal(t, uint64(1), freshA.PacketsSent())
+	require.Equal(t, uint64(12), freshA.BytesSent())
+	require.Equal(t, uint64(1), freshA.PacketsReceived())
+	require.Equal(t, uint64(15), freshA.BytesReceived())
+
+	require.Zero(t, freshB.PacketsSent())
+	require.Zero(t, freshB.BytesSent())
+	require.Zero(t, freshB.PacketsReceived())
+	require.Zero(t, freshB.BytesReceived())
+	require.True(t, freshB.LastPacketSentAt().IsZero())
+	require.True(t, freshB.LastPacketReceivedAt().IsZero())
+}
