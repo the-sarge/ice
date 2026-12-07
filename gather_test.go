@@ -3348,7 +3348,7 @@ func TestGatherUsesStartingUfragAcrossRestart(t *testing.T) {
 }
 
 type sequencedUDPMux struct {
-	addrs        []net.Addr
+	passes       [][]net.Addr
 	gateFirst    bool
 	firstEntered chan struct{}
 	firstRelease chan struct{}
@@ -3361,9 +3361,9 @@ type sequencedUDPMux struct {
 	firstDoneBeforeSecondUse bool
 }
 
-func newSequencedUDPMux(gateFirst bool, addrs ...net.Addr) *sequencedUDPMux {
+func newSequencedUDPMux(gateFirst bool, passes ...[]net.Addr) *sequencedUDPMux {
 	return &sequencedUDPMux{
-		addrs:        addrs,
+		passes:       passes,
 		gateFirst:    gateFirst,
 		firstEntered: make(chan struct{}),
 		firstRelease: make(chan struct{}),
@@ -3390,7 +3390,7 @@ func (m *sequencedUDPMux) GetListenAddresses() []net.Addr {
 	m.mu.Lock()
 	pass := m.invocations
 	m.invocations++
-	if pass >= len(m.addrs) {
+	if pass >= len(m.passes) {
 		m.mu.Unlock()
 
 		return nil
@@ -3403,7 +3403,7 @@ func (m *sequencedUDPMux) GetListenAddresses() []net.Addr {
 		}
 	}
 	m.events = append(m.events, fmt.Sprintf("pass%d-enter", pass+1))
-	addr := m.addrs[pass]
+	addrs := slices.Clone(m.passes[pass])
 	gate := pass == 0 && m.gateFirst
 	m.mu.Unlock()
 
@@ -3416,7 +3416,7 @@ func (m *sequencedUDPMux) GetListenAddresses() []net.Addr {
 	m.events = append(m.events, fmt.Sprintf("pass%d-release", pass+1))
 	m.mu.Unlock()
 
-	return []net.Addr{addr}
+	return addrs
 }
 
 func (m *sequencedUDPMux) Close() error { return nil }
@@ -3458,8 +3458,8 @@ func TestGatherSupersededPassSuppressesCompletion(t *testing.T) {
 	ip := net.IPv4(10, 0, 0, 1)
 	mux := newSequencedUDPMux(
 		true,
-		&net.UDPAddr{IP: ip, Port: firstPort},
-		&net.UDPAddr{IP: ip, Port: secondPort},
+		[]net.Addr{&net.UDPAddr{IP: ip, Port: firstPort}},
+		[]net.Addr{&net.UDPAddr{IP: ip, Port: secondPort}},
 	)
 	gatherOpts := []GatherOption{
 		WithNetworkTypes([]NetworkType{NetworkTypeUDP4}),
@@ -3560,30 +3560,32 @@ func TestGatherQueuedCompletionDeliversFIFOAfterNextGather(t *testing.T) {
 		secondPort = 5002
 	)
 	ip := net.IPv4(10, 0, 0, 1)
+	// gateIP is absent from hostGatherNet and appears only as a trailing first-pass mux
+	// address, so WithIPFilter gates the first-pass producer after it queues the first
+	// host candidate and before completeGathering can enqueue its nil completion.
+	gateIP := net.IPv4(10, 0, 0, 2)
 	mux := newSequencedUDPMux(
 		false,
-		&net.UDPAddr{IP: ip, Port: firstPort},
-		&net.UDPAddr{IP: ip, Port: secondPort},
+		[]net.Addr{
+			&net.UDPAddr{IP: ip, Port: firstPort},
+			&net.UDPAddr{IP: gateIP, Port: firstPort},
+		},
+		[]net.Addr{&net.UDPAddr{IP: ip, Port: secondPort}},
 	)
 	gatherOpts := []GatherOption{
 		WithNetworkTypes([]NetworkType{NetworkTypeUDP4}),
 		WithCandidateTypes([]CandidateType{CandidateTypeHost}),
 	}
-	agent, err := NewAgent(
-		WithNet(newHostGatherNet(&net.UDPAddr{IP: ip})),
-		WithUDPMux(mux),
-		WithMulticastDNSMode(MulticastDNSModeDisabled),
-	)
-	require.NoError(t, err)
 
 	firstCallbackStarted := make(chan struct{})
 	releaseHandler := make(chan struct{})
-	var releaseOnce sync.Once
+	abortGate := make(chan struct{})
+	var (
+		releaseOnce   sync.Once
+		abortGateOnce sync.Once
+	)
 	release := func() { releaseOnce.Do(func() { close(releaseHandler) }) }
-	defer func() {
-		release()
-		require.NoError(t, agent.GracefulClose())
-	}()
+	abort := func() { abortGateOnce.Do(func() { close(abortGate) }) }
 
 	var (
 		mu        sync.Mutex
@@ -3596,6 +3598,31 @@ func TestGatherQueuedCompletionDeliversFIFOAfterNextGather(t *testing.T) {
 		timeline = append(timeline, event)
 		mu.Unlock()
 	}
+
+	agent, err := NewAgent(
+		WithNet(newHostGatherNet(&net.UDPAddr{IP: ip})),
+		WithUDPMux(mux),
+		WithMulticastDNSMode(MulticastDNSModeDisabled),
+		WithIPFilter(func(info IPFilterInfo) bool {
+			if info.IP.Equal(gateIP) {
+				select {
+				case <-firstCallbackStarted:
+					recordEvent("producer:pass1-after-callback-hold")
+				case <-abortGate:
+				}
+
+				return false
+			}
+
+			return true
+		}),
+	)
+	require.NoError(t, err)
+	defer func() {
+		abort()
+		release()
+		require.NoError(t, agent.GracefulClose())
+	}()
 
 	require.NoError(t, agent.OnCandidate(func(cand Candidate) {
 		mu.Lock()
@@ -3649,6 +3676,7 @@ func TestGatherQueuedCompletionDeliversFIFOAfterNextGather(t *testing.T) {
 
 	require.Equal(t, []string{
 		fmt.Sprintf("deliver:cand:%d", firstPort),
+		"producer:pass1-after-callback-hold",
 		"producer:pass1-complete",
 		"call:pass2-returned",
 		"producer:pass2-complete",
