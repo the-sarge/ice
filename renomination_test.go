@@ -7,6 +7,7 @@ package ice
 
 import (
 	"context"
+	"hash/crc32"
 	"net"
 	"testing"
 	"time"
@@ -577,6 +578,290 @@ func TestSendNominationRequest(t *testing.T) {
 		var nomination NominationAttribute
 		err = nomination.GetFrom(msg)
 		require.Error(t, err) // Should fail since attribute is not present
+	})
+
+	t.Run("enabled positive with custom attribute and queued piggyback data", func(t *testing.T) {
+		const (
+			customAttr = stun.AttrType(0xC009)
+			tieBreaker = uint64(0x1122334455667788)
+		)
+		require.NotEqual(t, DefaultNominationAttribute, customAttr)
+
+		agent, err := NewAgent(
+			WithMulticastDNSMode(MulticastDNSModeDisabled),
+			WithRenomination(func() uint32 { return 77 }),
+			WithNominationAttribute(uint16(customAttr)),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, agent.Close()) })
+
+		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
+		require.NoError(t, err)
+		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
+		require.NoError(t, err)
+
+		mockConn := &mockPacketConnWithCapture{}
+		local.conn = mockConn
+		expectedPrio := (1<<24)*uint32(CandidateTypePeerReflexive.Preference()) + local.Priority()%(1<<24)
+
+		ackPkt := fakeDtlsPacket("renom-ack")
+		flight1 := fakeDtlsPacket("renom-flight-1")
+		flight2 := fakeDtlsPacket("renom-flight-2")
+		agent.SetDTLSCallback(func([]byte, net.Addr) {})
+		agent.ReportDTLSPacket(ackPkt)
+		require.True(t, agent.Piggyback([][]byte{flight1, flight2}, nil))
+
+		var pair *CandidatePair
+		var pending []bindingRequest
+		var idxAfterFirst, idxAfterSecond int
+		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
+			agent.localUfrag = testLocalUfrag
+			agent.localPwd = testLocalPwd
+			agent.remoteUfrag = testRemoteUfrag
+			agent.remotePwd = testRemotePwd
+			agent.tieBreaker = tieBreaker
+			// Deliberately invert agent.isControlling to verify sendNominationRequest emits ICE-CONTROLLING.
+			agent.isControlling.Store(false)
+
+			pair = agent.addPair(local, remote)
+			pair.state = CandidatePairStateSucceeded
+
+			require.NoError(t, agent.sendNominationRequest(pair, 77))
+			agent.piggyback.mu.Lock()
+			idxAfterFirst = agent.piggyback.packetsIndex
+			agent.piggyback.mu.Unlock()
+
+			require.NoError(t, agent.sendNominationRequest(pair, 78))
+			agent.piggyback.mu.Lock()
+			idxAfterSecond = agent.piggyback.packetsIndex
+			agent.piggyback.mu.Unlock()
+
+			pending = append(pending, agent.pendingBindingRequests...)
+		}))
+
+		assert.Equal(t, 1, idxAfterFirst)
+		assert.Equal(t, 0, idxAfterSecond)
+		require.Len(t, mockConn.sentPackets, 2)
+
+		want := capturedBindingRequestExpectation{
+			username:     testRemoteUfrag + ":" + testLocalUfrag,
+			role:         Controlling,
+			tieBreaker:   tieBreaker,
+			priority:     expectedPrio,
+			useCandidate: true,
+			remotePwd:    testRemotePwd,
+			localPwd:     testLocalPwd,
+			attrOrder: []stun.AttrType{
+				stun.AttrUsername,
+				stun.AttrUseCandidate,
+				stun.AttrICEControlling,
+				stun.AttrPriority,
+				customAttr,
+				stun.AttrDtlsInStunAck,
+				stun.AttrDtlsInStun,
+				stun.AttrMessageIntegrity,
+				stun.AttrFingerprint,
+			},
+		}
+		msg0 := assertCapturedBindingRequest(t, mockConn.sentPackets[0], want)
+		msg1 := assertCapturedBindingRequest(t, mockConn.sentPackets[1], want)
+		assert.NotEqual(t, msg0.TransactionID, msg1.TransactionID)
+
+		wantAck := DTLSInSTUNAckAttribute{crc32.ChecksumIEEE(ackPkt)}
+		for i, tc := range []struct {
+			msg     *stun.Message
+			nomVal  uint32
+			payload []byte
+		}{
+			{msg: msg0, nomVal: 77, payload: flight1},
+			{msg: msg1, nomVal: 78, payload: flight2},
+		} {
+			assert.False(t, tc.msg.Contains(DefaultNominationAttribute), "packet %d must not use default attr", i)
+			var nom NominationAttribute
+			require.NoError(t, nom.GetFromWithType(tc.msg, customAttr))
+			assert.Equal(t, tc.nomVal, nom.Value)
+
+			var gotAck DTLSInSTUNAckAttribute
+			require.NoError(t, gotAck.GetFrom(tc.msg))
+			assert.Equal(t, wantAck, gotAck)
+
+			var gotData DTLSInSTUNAttribute
+			require.NoError(t, gotData.GetFrom(tc.msg))
+			assert.Equal(t, DTLSInSTUNAttribute(tc.payload), gotData)
+		}
+
+		require.Len(t, pending, 2)
+		assert.Equal(t, msg0.TransactionID, pending[0].transactionID)
+		assert.True(t, pending[0].isControlling)
+		assert.True(t, pending[0].isUseCandidate)
+		require.NotNil(t, pending[0].nominationValue)
+		assert.Equal(t, uint32(77), *pending[0].nominationValue)
+
+		assert.Equal(t, msg1.TransactionID, pending[1].transactionID)
+		assert.True(t, pending[1].isControlling)
+		assert.True(t, pending[1].isUseCandidate)
+		require.NotNil(t, pending[1].nominationValue)
+		assert.Equal(t, uint32(78), *pending[1].nominationValue)
+		assert.Equal(t, uint64(2), pair.RequestsSent())
+	})
+
+	t.Run("enabled zero omits nomination attribute", func(t *testing.T) {
+		const (
+			customAttr = stun.AttrType(0xC009)
+			tieBreaker = uint64(0x2233445566778899)
+		)
+
+		agent, err := NewAgent(
+			WithMulticastDNSMode(MulticastDNSModeDisabled),
+			WithRenomination(func() uint32 { return 1 }),
+			WithNominationAttribute(uint16(customAttr)),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, agent.Close()) })
+
+		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
+		require.NoError(t, err)
+		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
+		require.NoError(t, err)
+
+		mockConn := &mockPacketConnWithCapture{}
+		local.conn = mockConn
+		expectedPrio := (1<<24)*uint32(CandidateTypePeerReflexive.Preference()) + local.Priority()%(1<<24)
+
+		var pair *CandidatePair
+		var pending []bindingRequest
+		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
+			agent.localUfrag = testLocalUfrag
+			agent.localPwd = testLocalPwd
+			agent.remoteUfrag = testRemoteUfrag
+			agent.remotePwd = testRemotePwd
+			agent.tieBreaker = tieBreaker
+
+			pair = agent.addPair(local, remote)
+			require.NoError(t, agent.sendNominationRequest(pair, 0))
+			pending = append(pending, agent.pendingBindingRequests...)
+		}))
+
+		require.Len(t, mockConn.sentPackets, 1)
+		msg := assertCapturedBindingRequest(t, mockConn.sentPackets[0], capturedBindingRequestExpectation{
+			username:     testRemoteUfrag + ":" + testLocalUfrag,
+			role:         Controlling,
+			tieBreaker:   tieBreaker,
+			priority:     expectedPrio,
+			useCandidate: true,
+			remotePwd:    testRemotePwd,
+			localPwd:     testLocalPwd,
+			attrOrder: []stun.AttrType{
+				stun.AttrUsername,
+				stun.AttrUseCandidate,
+				stun.AttrICEControlling,
+				stun.AttrPriority,
+				stun.AttrMessageIntegrity,
+				stun.AttrFingerprint,
+			},
+		})
+		assert.False(t, msg.Contains(customAttr))
+		assert.False(t, msg.Contains(DefaultNominationAttribute))
+
+		require.Len(t, pending, 1)
+		assert.Equal(t, msg.TransactionID, pending[0].transactionID)
+		assert.True(t, pending[0].isControlling)
+		assert.True(t, pending[0].isUseCandidate)
+		assert.Nil(t, pending[0].nominationValue)
+		assert.Equal(t, uint64(1), pair.RequestsSent())
+	})
+
+	t.Run("disabled positive omits nomination attribute", func(t *testing.T) {
+		const tieBreaker = uint64(0x33445566778899AA)
+
+		agent, err := NewAgent(WithMulticastDNSMode(MulticastDNSModeDisabled))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, agent.Close()) })
+
+		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
+		require.NoError(t, err)
+		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
+		require.NoError(t, err)
+
+		mockConn := &mockPacketConnWithCapture{}
+		local.conn = mockConn
+		expectedPrio := (1<<24)*uint32(CandidateTypePeerReflexive.Preference()) + local.Priority()%(1<<24)
+
+		var pair *CandidatePair
+		var pending []bindingRequest
+		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
+			agent.localUfrag = testLocalUfrag
+			agent.localPwd = testLocalPwd
+			agent.remoteUfrag = testRemoteUfrag
+			agent.remotePwd = testRemotePwd
+			agent.tieBreaker = tieBreaker
+
+			pair = agent.addPair(local, remote)
+			require.NoError(t, agent.sendNominationRequest(pair, 42))
+			pending = append(pending, agent.pendingBindingRequests...)
+		}))
+
+		require.Len(t, mockConn.sentPackets, 1)
+		msg := assertCapturedBindingRequest(t, mockConn.sentPackets[0], capturedBindingRequestExpectation{
+			username:     testRemoteUfrag + ":" + testLocalUfrag,
+			role:         Controlling,
+			tieBreaker:   tieBreaker,
+			priority:     expectedPrio,
+			useCandidate: true,
+			remotePwd:    testRemotePwd,
+			localPwd:     testLocalPwd,
+			attrOrder: []stun.AttrType{
+				stun.AttrUsername,
+				stun.AttrUseCandidate,
+				stun.AttrICEControlling,
+				stun.AttrPriority,
+				stun.AttrMessageIntegrity,
+				stun.AttrFingerprint,
+			},
+		})
+		assert.False(t, msg.Contains(DefaultNominationAttribute))
+
+		require.Len(t, pending, 1)
+		assert.Equal(t, msg.TransactionID, pending[0].transactionID)
+		assert.True(t, pending[0].isControlling)
+		assert.True(t, pending[0].isUseCandidate)
+		assert.Nil(t, pending[0].nominationValue)
+		assert.Equal(t, uint64(1), pair.RequestsSent())
+	})
+
+	t.Run("build error returns wrapped error without sending", func(t *testing.T) {
+		agent, err := NewAgent(
+			WithMulticastDNSMode(MulticastDNSModeDisabled),
+			WithRenomination(func() uint32 { return 1 }),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, agent.Close()) })
+
+		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
+		require.NoError(t, err)
+		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
+		require.NoError(t, err)
+
+		mockConn := &mockPacketConnWithCapture{}
+		local.conn = mockConn
+
+		var pair *CandidatePair
+		var pending []bindingRequest
+		var sendErr error
+		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
+			agent.remoteUfrag = bigStr()
+			agent.localUfrag = bigStr()
+			agent.remotePwd = testRemotePwd
+
+			pair = agent.addPair(local, remote)
+			sendErr = agent.sendNominationRequest(pair, 1)
+			pending = append(pending, agent.pendingBindingRequests...)
+		}))
+
+		require.ErrorContains(t, sendErr, "failed to build nomination request")
+		assert.Empty(t, mockConn.sentPackets)
+		assert.Empty(t, pending)
+		assert.Zero(t, pair.RequestsSent())
 	})
 }
 

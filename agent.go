@@ -1706,6 +1706,40 @@ func (a *Agent) findRemoteCandidateByIP(networkType NetworkType, addr netip.Addr
 	return nil
 }
 
+type nominationIntent struct {
+	useCandidate bool
+	value        uint32
+}
+
+func (a *Agent) buildBindingRequest(role Role, local Candidate, nomination nominationIntent) (*stun.Message, error) {
+	attributes := make([]stun.Setter, 0, 11)
+	attributes = append(attributes,
+		stun.BindingRequest,
+		stun.TransactionID,
+		stun.NewUsername(a.remoteUfrag+":"+a.localUfrag),
+	)
+	if nomination.useCandidate {
+		attributes = append(attributes, UseCandidate())
+	}
+	attributes = append(attributes,
+		AttrControl{Role: role, Tiebreaker: a.tieBreaker},
+		PriorityAttr(local.prflxPriority()),
+	)
+	if nomination.useCandidate && a.enableRenomination && nomination.value > 0 {
+		attributes = append(attributes, NominationSetter{
+			Value:    nomination.value,
+			AttrType: a.nominationAttribute,
+		})
+	}
+	attributes = a.appendPiggybackAttributes(attributes)
+	attributes = append(attributes,
+		stun.NewShortTermIntegrity(a.remotePwd),
+		stun.Fingerprint,
+	)
+
+	return stun.Build(attributes...)
+}
+
 func (a *Agent) sendBindingRequest(msg *stun.Message, local, remote Candidate) {
 	a.log.Tracef("Ping STUN from %s to %s", local, remote)
 
@@ -2293,33 +2327,17 @@ func (a *Agent) renominateCandidate(slot *atomic.Pointer[pendingNomination]) err
 
 // sendNominationRequest sends a nomination request with custom nomination value.
 func (a *Agent) sendNominationRequest(pair *CandidatePair, nominationValue uint32) error {
-	attributes := []stun.Setter{
-		stun.TransactionID,
-		stun.NewUsername(a.remoteUfrag + ":" + a.localUfrag),
-		UseCandidate(),
-		AttrControlling(a.tieBreaker),
-		PriorityAttr(pair.Local.prflxPriority()),
-	}
-
-	// Add nomination attribute if renomination is enabled and value > 0
-	if a.enableRenomination && nominationValue > 0 {
-		attributes = append(attributes, NominationSetter{
-			Value:    nominationValue,
-			AttrType: a.nominationAttribute,
-		})
-		a.log.Tracef("Sending renomination request from %s to %s with nomination value %d",
-			pair.Local, pair.Remote, nominationValue)
-	}
-	attributes = a.appendPiggybackAttributes(attributes)
-
-	attributes = append(attributes,
-		stun.NewShortTermIntegrity(a.remotePwd),
-		stun.Fingerprint,
-	)
-
-	msg, err := stun.Build(append([]stun.Setter{stun.BindingRequest}, attributes...)...)
+	msg, err := a.buildBindingRequest(Controlling, pair.Local, nominationIntent{
+		useCandidate: true,
+		value:        nominationValue,
+	})
 	if err != nil {
 		return fmt.Errorf("failed to build nomination request: %w", err)
+	}
+
+	if a.enableRenomination && nominationValue > 0 {
+		a.log.Tracef("Sending renomination request from %s to %s with nomination value %d",
+			pair.Local, pair.Remote, nominationValue)
 	}
 
 	a.sendBindingRequest(msg, pair.Local, pair.Remote)
