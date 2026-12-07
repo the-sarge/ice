@@ -397,12 +397,10 @@ func TestConnStats(t *testing.T) {
 		wg      sync.WaitGroup
 		readErr error
 	)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		buf := make([]byte, 10)
 		_, readErr = cb.Read(buf)
-	}()
+	})
 
 	wg.Wait()
 	require.NoError(t, readErr)

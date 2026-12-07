@@ -650,7 +650,7 @@ func (m *UDPMuxDefault) connWorker() {
 				continue
 			}
 
-			ufrag := strings.Split(string(attr), ":")[0]
+			ufrag, _, _ := strings.Cut(string(attr), ":")
 			isIPv6 := srcAddr.Addr().Is6()
 
 			m.mu.Lock()

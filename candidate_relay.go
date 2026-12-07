@@ -59,20 +59,18 @@ func NewCandidateRelay(config *CandidateRelayConfig) (*CandidateRelay, error) {
 	}
 
 	candidate := &CandidateRelay{
-		candidateBase: candidateBase{
-			id:                 candidateID,
-			networkType:        networkType,
-			candidateType:      CandidateTypeRelay,
-			address:            config.Address,
-			port:               config.Port,
-			component:          config.Component,
-			foundationOverride: config.Foundation,
-			priorityOverride:   config.Priority,
+		id:                 candidateID,
+		networkType:        networkType,
+		candidateType:      CandidateTypeRelay,
+		address:            config.Address,
+		port:               config.Port,
+		component:          config.Component,
+		foundationOverride: config.Foundation,
+		priorityOverride:   config.Priority,
 
-			relayLocalPreference: relayProtocolPreference(config.RelayProtocol),
-		},
-		relayProtocol: config.RelayProtocol,
-		onClose:       config.OnClose,
+		relayLocalPreference: relayProtocolPreference(config.RelayProtocol),
+		relayProtocol:        config.RelayProtocol,
+		onClose:              config.OnClose,
 	}
 	if err := candidate.SetExtensions(config.Extensions); err != nil {
 		return nil, err

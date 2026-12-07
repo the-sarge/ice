@@ -44,16 +44,14 @@ func NewCandidateServerReflexive(config *CandidateServerReflexiveConfig) (*Candi
 	}
 
 	candidate := &CandidateServerReflexive{
-		candidateBase: candidateBase{
-			id:                 candidateID,
-			networkType:        networkType,
-			candidateType:      CandidateTypeServerReflexive,
-			address:            config.Address,
-			port:               config.Port,
-			component:          config.Component,
-			foundationOverride: config.Foundation,
-			priorityOverride:   config.Priority,
-		},
+		id:                 candidateID,
+		networkType:        networkType,
+		candidateType:      CandidateTypeServerReflexive,
+		address:            config.Address,
+		port:               config.Port,
+		component:          config.Component,
+		foundationOverride: config.Foundation,
+		priorityOverride:   config.Priority,
 	}
 	if err := candidate.SetExtensions(config.Extensions); err != nil {
 		return nil, err

@@ -165,9 +165,7 @@ func (t *tcpPacketConn) AddConn(conn net.Conn, firstPacketData []byte) error {
 	}
 	t.conns[conn.RemoteAddr().String()] = conn
 
-	t.wg.Add(1)
-	go func() {
-		defer t.wg.Done()
+	t.wg.Go(func() {
 		if firstPacketData != nil {
 			select {
 			case <-t.closedChan:
@@ -180,7 +178,7 @@ func (t *tcpPacketConn) AddConn(conn net.Conn, firstPacketData []byte) error {
 			}
 		}
 		t.startReading(conn)
-	}()
+	})
 
 	return nil
 }

@@ -44,16 +44,14 @@ func NewCandidatePeerReflexive(config *CandidatePeerReflexiveConfig) (*Candidate
 	}
 
 	candidate := &CandidatePeerReflexive{
-		candidateBase: candidateBase{
-			id:                 candidateID,
-			networkType:        networkType,
-			candidateType:      CandidateTypePeerReflexive,
-			address:            config.Address,
-			port:               config.Port,
-			component:          config.Component,
-			foundationOverride: config.Foundation,
-			priorityOverride:   config.Priority,
-		},
+		id:                 candidateID,
+		networkType:        networkType,
+		candidateType:      CandidateTypePeerReflexive,
+		address:            config.Address,
+		port:               config.Port,
+		component:          config.Component,
+		foundationOverride: config.Foundation,
+		priorityOverride:   config.Priority,
 	}
 	if err := candidate.SetExtensions(config.Extensions); err != nil {
 		return nil, err

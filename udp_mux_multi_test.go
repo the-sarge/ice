@@ -64,16 +64,12 @@ func TestMultiUDPMux(t *testing.T) {
 	wg := sync.WaitGroup{}
 	var err1, err2 error
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		err1 = testMultiUDPMuxConnections(udpMuxMulti, stdNet, nil, "ufrag1", udp)
-	}()
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	})
+	wg.Go(func() {
 		err2 = testMultiUDPMuxConnections(udpMuxMulti, stdNet, nil, "ufrag2", udp4)
-	}()
+	})
 
 	err3 := testMultiUDPMuxConnections(udpMuxMulti, stdNet, nil, "ufrag3", udp6)
 

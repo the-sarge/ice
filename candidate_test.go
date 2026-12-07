@@ -55,17 +55,17 @@ func TestCandidatePriority(t *testing.T) {
 		Candidate    Candidate
 		WantPriority uint32
 	}{
-		{Candidate: &CandidateHost{candidateBase: candidateBase{candidateType: CandidateTypeHost, component: ComponentRTP}}, WantPriority: 2130648831},
-		{Candidate: &CandidateHost{candidateBase: candidateBase{candidateType: CandidateTypeHost, component: ComponentRTP, networkType: NetworkTypeTCP4, extensions: []CandidateExtension{{"tcptype", TCPTypeActive.String()}}}}, WantPriority: 1675566847},
-		{Candidate: &CandidateHost{candidateBase: candidateBase{candidateType: CandidateTypeHost, component: ComponentRTP, networkType: NetworkTypeTCP4, extensions: []CandidateExtension{{"tcptype", TCPTypePassive.String()}}}}, WantPriority: 1671372543},
-		{Candidate: &CandidateHost{candidateBase: candidateBase{candidateType: CandidateTypeHost, component: ComponentRTP, networkType: NetworkTypeTCP4, extensions: []CandidateExtension{{"tcptype", TCPTypeSimultaneousOpen.String()}}}}, WantPriority: 1667178239},
-		{Candidate: &CandidatePeerReflexive{candidateBase: candidateBase{candidateType: CandidateTypePeerReflexive, component: ComponentRTP}}, WantPriority: 1862213375},
-		{Candidate: &CandidatePeerReflexive{candidateBase: candidateBase{candidateType: CandidateTypePeerReflexive, component: ComponentRTP, networkType: NetworkTypeTCP6, extensions: []CandidateExtension{{"tcptype", TCPTypeSimultaneousOpen.String()}}}}, WantPriority: 1407133951},
-		{Candidate: &CandidatePeerReflexive{candidateBase: candidateBase{candidateType: CandidateTypePeerReflexive, component: ComponentRTP, networkType: NetworkTypeTCP6, extensions: []CandidateExtension{{"tcptype", TCPTypeActive.String()}}}}, WantPriority: 1402939647},
-		{Candidate: &CandidatePeerReflexive{candidateBase: candidateBase{candidateType: CandidateTypePeerReflexive, component: ComponentRTP, networkType: NetworkTypeTCP6, extensions: []CandidateExtension{{"tcptype", TCPTypePassive.String()}}}}, WantPriority: 1398745343},
-		{Candidate: &CandidateServerReflexive{candidateBase: candidateBase{candidateType: CandidateTypeServerReflexive, component: ComponentRTP}}, WantPriority: 1694441215},
-		{Candidate: &CandidateRelay{candidateBase: candidateBase{candidateType: CandidateTypeRelay, component: ComponentRTP, relayLocalPreference: relayProtocolPreference(udp)}}, WantPriority: 8331007},
-		{Candidate: &CandidateRelay{candidateBase: candidateBase{candidateType: CandidateTypeRelay, component: ComponentRTP, relayLocalPreference: relayProtocolPreference(tcp)}}, WantPriority: 4136703},
+		{Candidate: &CandidateHost{candidateType: CandidateTypeHost, component: ComponentRTP}, WantPriority: 2130648831},
+		{Candidate: &CandidateHost{candidateType: CandidateTypeHost, component: ComponentRTP, networkType: NetworkTypeTCP4, extensions: []CandidateExtension{{"tcptype", TCPTypeActive.String()}}}, WantPriority: 1675566847},
+		{Candidate: &CandidateHost{candidateType: CandidateTypeHost, component: ComponentRTP, networkType: NetworkTypeTCP4, extensions: []CandidateExtension{{"tcptype", TCPTypePassive.String()}}}, WantPriority: 1671372543},
+		{Candidate: &CandidateHost{candidateType: CandidateTypeHost, component: ComponentRTP, networkType: NetworkTypeTCP4, extensions: []CandidateExtension{{"tcptype", TCPTypeSimultaneousOpen.String()}}}, WantPriority: 1667178239},
+		{Candidate: &CandidatePeerReflexive{candidateType: CandidateTypePeerReflexive, component: ComponentRTP}, WantPriority: 1862213375},
+		{Candidate: &CandidatePeerReflexive{candidateType: CandidateTypePeerReflexive, component: ComponentRTP, networkType: NetworkTypeTCP6, extensions: []CandidateExtension{{"tcptype", TCPTypeSimultaneousOpen.String()}}}, WantPriority: 1407133951},
+		{Candidate: &CandidatePeerReflexive{candidateType: CandidateTypePeerReflexive, component: ComponentRTP, networkType: NetworkTypeTCP6, extensions: []CandidateExtension{{"tcptype", TCPTypeActive.String()}}}, WantPriority: 1402939647},
+		{Candidate: &CandidatePeerReflexive{candidateType: CandidateTypePeerReflexive, component: ComponentRTP, networkType: NetworkTypeTCP6, extensions: []CandidateExtension{{"tcptype", TCPTypePassive.String()}}}, WantPriority: 1398745343},
+		{Candidate: &CandidateServerReflexive{candidateType: CandidateTypeServerReflexive, component: ComponentRTP}, WantPriority: 1694441215},
+		{Candidate: &CandidateRelay{candidateType: CandidateTypeRelay, component: ComponentRTP, relayLocalPreference: relayProtocolPreference(udp)}, WantPriority: 8331007},
+		{Candidate: &CandidateRelay{candidateType: CandidateTypeRelay, component: ComponentRTP, relayLocalPreference: relayProtocolPreference(tcp)}, WantPriority: 4136703},
 	} {
 		require.Equal(t, test.Candidate.Priority(), test.WantPriority)
 	}

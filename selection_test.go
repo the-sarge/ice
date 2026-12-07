@@ -252,7 +252,7 @@ func TestControllingSelector_NominatePair_BuildError(t *testing.T) {
 type pingNoIOCand struct{ candidateBase }
 
 func newPingNoIOCand() *pingNoIOCand {
-	return &pingNoIOCand{candidateBase: candidateBase{candidateType: CandidateTypeHost, component: ComponentRTP}}
+	return &pingNoIOCand{candidateType: CandidateTypeHost, component: ComponentRTP}
 }
 func (d *pingNoIOCand) writeTo(b []byte, _ Candidate) (int, error) { return len(b), nil }
 
@@ -344,7 +344,7 @@ func (l *warnTestLogger) Errorf(string, ...any) {}
 type dummyNoIOCand struct{ candidateBase }
 
 func newDummyNoIOCand(t CandidateType) *dummyNoIOCand {
-	return &dummyNoIOCand{candidateBase: candidateBase{candidateType: t, component: ComponentRTP}}
+	return &dummyNoIOCand{candidateType: t, component: ComponentRTP}
 }
 func (d *dummyNoIOCand) writeTo(p []byte, _ Candidate) (int, error) { return len(p), nil }
 

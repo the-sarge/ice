@@ -11,19 +11,19 @@ import (
 )
 
 func hostCandidate() *CandidateHost {
-	return &CandidateHost{candidateBase: candidateBase{candidateType: CandidateTypeHost, component: ComponentRTP}}
+	return &CandidateHost{candidateType: CandidateTypeHost, component: ComponentRTP}
 }
 
 func prflxCandidate() *CandidatePeerReflexive {
-	return &CandidatePeerReflexive{candidateBase: candidateBase{candidateType: CandidateTypePeerReflexive, component: ComponentRTP}}
+	return &CandidatePeerReflexive{candidateType: CandidateTypePeerReflexive, component: ComponentRTP}
 }
 
 func srflxCandidate() *CandidateServerReflexive {
-	return &CandidateServerReflexive{candidateBase: candidateBase{candidateType: CandidateTypeServerReflexive, component: ComponentRTP}}
+	return &CandidateServerReflexive{candidateType: CandidateTypeServerReflexive, component: ComponentRTP}
 }
 
 func relayCandidate() *CandidateRelay {
-	return &CandidateRelay{candidateBase: candidateBase{candidateType: CandidateTypeRelay, component: ComponentRTP, relayLocalPreference: relayProtocolPreference(udp)}}
+	return &CandidateRelay{candidateType: CandidateTypeRelay, component: ComponentRTP, relayLocalPreference: relayProtocolPreference(udp)}
 }
 
 func TestCandidatePairPriority(t *testing.T) {
