@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net"
 	"net/netip"
@@ -1855,6 +1856,64 @@ func TestCandidatePairQualityTypeScores(t *testing.T) {
 	}
 }
 
+type capturedBindingRequestExpectation struct {
+	username     string
+	role         Role
+	tieBreaker   uint64
+	priority     uint32
+	useCandidate bool
+	remotePwd    string
+	localPwd     string
+	attrOrder    []stun.AttrType
+}
+
+func assertCapturedBindingRequest(
+	t *testing.T,
+	raw []byte,
+	want capturedBindingRequestExpectation,
+) *stun.Message {
+	t.Helper()
+
+	msg := &stun.Message{Raw: raw}
+	require.NoError(t, msg.Decode())
+
+	assert.Equal(t, stun.ClassRequest, msg.Type.Class)
+	assert.Equal(t, stun.MethodBinding, msg.Type.Method)
+	assert.NotEqual(t, [stun.TransactionIDSize]byte{}, msg.TransactionID)
+
+	var username stun.Username
+	require.NoError(t, username.GetFrom(msg))
+	assert.Equal(t, want.username, username.String())
+
+	var ctrl AttrControl
+	require.NoError(t, ctrl.GetFrom(msg))
+	assert.Equal(t, want.role, ctrl.Role)
+	assert.Equal(t, want.tieBreaker, ctrl.Tiebreaker)
+	if want.role == Controlling {
+		assert.False(t, msg.Contains(stun.AttrICEControlled))
+	} else {
+		assert.False(t, msg.Contains(stun.AttrICEControlling))
+	}
+
+	var priority PriorityAttr
+	require.NoError(t, priority.GetFrom(msg))
+	assert.Equal(t, want.priority, uint32(priority))
+
+	assert.Equal(t, want.useCandidate, msg.Contains(stun.AttrUseCandidate))
+
+	require.NoError(t, stun.NewShortTermIntegrity(want.remotePwd).Check(msg))
+	require.Error(t, stun.NewShortTermIntegrity(want.localPwd).Check(msg))
+	require.NoError(t, stun.Fingerprint.Check(msg))
+
+	gotOrder := make([]stun.AttrType, 0, len(msg.Attributes))
+	for _, attr := range msg.Attributes {
+		gotOrder = append(gotOrder, attr.Type)
+	}
+	assert.Equal(t, want.attrOrder, gotOrder)
+
+	return msg
+}
+
 // Binding requests carry the local candidate's priority recomputed with the
 // peer-reflexive type preference (RFC 8445 Section 7.1.1), so a remote agent that
 // discovers a peer-reflexive candidate from the request (Section 7.3.1.3) ranks
@@ -1863,15 +1922,13 @@ func TestBindingRequestPriorityAttr(t *testing.T) {
 	defer test.CheckRoutines(t)()
 	defer test.TimeOut(time.Second * 5).Stop()
 
-	priorityOf := func(t *testing.T, raw []byte) uint32 {
-		t.Helper()
-		msg := &stun.Message{Raw: raw}
-		require.NoError(t, msg.Decode())
-		var priority PriorityAttr
-		require.NoError(t, priority.GetFrom(msg))
-
-		return uint32(priority)
-	}
+	const (
+		captureLocalUfrag  = "local-ufrag"
+		captureLocalPwd    = "local-password"
+		captureRemoteUfrag = "remote-ufrag"
+		captureRemotePwd   = "remote-password"
+		captureTieBreaker  = uint64(0x0102030405060708)
+	)
 
 	setup := func(t *testing.T) (*Agent, *CandidateHost, *CandidateHost, *mockPacketConnWithCapture, uint32) {
 		t.Helper()
@@ -1879,48 +1936,284 @@ func TestBindingRequestPriorityAttr(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, agent.Close()) })
 
+		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
+			agent.localUfrag = captureLocalUfrag
+			agent.localPwd = captureLocalPwd
+			agent.remoteUfrag = captureRemoteUfrag
+			agent.remotePwd = captureRemotePwd
+			agent.tieBreaker = captureTieBreaker
+		}))
+
 		local := newHostLocal(t)
 		packets := &mockPacketConnWithCapture{}
 		local.conn = packets
 
+		remote, err := NewCandidateHost(&CandidateHostConfig{
+			Network:   "udp",
+			Address:   "1.2.3.5",
+			Port:      12350,
+			Component: 1,
+			Priority:  local.Priority() - 1,
+		})
+		require.NoError(t, err)
+
 		expected := (1<<24)*uint32(CandidateTypePeerReflexive.Preference()) + local.Priority()%(1<<24)
 		require.NotEqual(t, expected, local.Priority(), "a host candidate's own priority must not be sent")
+		require.NotEqual(t, expected, remote.prflxPriority(), "remote fixture must have a distinct peer-reflexive priority")
 
-		return agent, local, newHostRemote(t), packets, expected
+		return agent, local, remote, packets, expected
 	}
 
 	t.Run("controlling ping", func(t *testing.T) {
 		agent, local, remote, packets, expected := setup(t)
+		var pair *CandidatePair
+		var pending []bindingRequest
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
+			// Deliberately invert agent.isControlling to verify the caller's role governs the wire attribute.
+			agent.isControlling.Store(false)
+			pair = agent.addPair(local, remote)
 			sel := &controllingSelector{agent: agent, log: agent.log}
 			sel.PingCandidate(local, remote)
+			pending = append(pending, agent.pendingBindingRequests...)
 		}))
 		require.Len(t, packets.sentPackets, 1)
-		assert.Equal(t, expected, priorityOf(t, packets.sentPackets[0]))
+		msg := assertCapturedBindingRequest(t, packets.sentPackets[0], capturedBindingRequestExpectation{
+			username:     captureRemoteUfrag + ":" + captureLocalUfrag,
+			role:         Controlling,
+			tieBreaker:   captureTieBreaker,
+			priority:     expected,
+			useCandidate: false,
+			remotePwd:    captureRemotePwd,
+			localPwd:     captureLocalPwd,
+			attrOrder: []stun.AttrType{
+				stun.AttrUsername,
+				stun.AttrICEControlling,
+				stun.AttrPriority,
+				stun.AttrMessageIntegrity,
+				stun.AttrFingerprint,
+			},
+		})
+		require.Len(t, pending, 1)
+		assert.Equal(t, msg.TransactionID, pending[0].transactionID)
+		assert.True(t, pending[0].isControlling)
+		assert.False(t, pending[0].isUseCandidate)
+		assert.Nil(t, pending[0].nominationValue)
+		assert.Equal(t, uint64(1), pair.RequestsSent())
 	})
 
 	t.Run("controlled ping", func(t *testing.T) {
 		agent, local, remote, packets, expected := setup(t)
+		var pair *CandidatePair
+		var pending []bindingRequest
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
+			// Deliberately invert agent.isControlling to verify the caller's role governs the wire attribute.
+			agent.isControlling.Store(true)
+			pair = agent.addPair(local, remote)
 			sel := &controlledSelector{agent: agent, log: agent.log}
 			sel.PingCandidate(local, remote)
+			pending = append(pending, agent.pendingBindingRequests...)
 		}))
 		require.Len(t, packets.sentPackets, 1)
-		assert.Equal(t, expected, priorityOf(t, packets.sentPackets[0]))
+		msg := assertCapturedBindingRequest(t, packets.sentPackets[0], capturedBindingRequestExpectation{
+			username:     captureRemoteUfrag + ":" + captureLocalUfrag,
+			role:         Controlled,
+			tieBreaker:   captureTieBreaker,
+			priority:     expected,
+			useCandidate: false,
+			remotePwd:    captureRemotePwd,
+			localPwd:     captureLocalPwd,
+			attrOrder: []stun.AttrType{
+				stun.AttrUsername,
+				stun.AttrICEControlled,
+				stun.AttrPriority,
+				stun.AttrMessageIntegrity,
+				stun.AttrFingerprint,
+			},
+		})
+		require.Len(t, pending, 1)
+		assert.Equal(t, msg.TransactionID, pending[0].transactionID)
+		assert.False(t, pending[0].isControlling)
+		assert.False(t, pending[0].isUseCandidate)
+		assert.Nil(t, pending[0].nominationValue)
+		assert.Equal(t, uint64(1), pair.RequestsSent())
 	})
 
 	t.Run("nomination", func(t *testing.T) {
 		agent, local, remote, packets, expected := setup(t)
+		var pair *CandidatePair
+		var pending []bindingRequest
+		var sendErr error
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
+			// Deliberately invert agent.isControlling to verify both nomination callers emit ICE-CONTROLLING.
+			agent.isControlling.Store(false)
 			sel := &controllingSelector{agent: agent, log: agent.log}
 			agent.selector = sel
-			pair := agent.addPair(local, remote)
+			pair = agent.addPair(local, remote)
 			sel.nominatePair(pair)
-			require.NoError(t, agent.sendNominationRequest(pair, 1))
+			if sendErr = agent.sendNominationRequest(pair, 1); sendErr != nil {
+				return
+			}
+			pending = append(pending, agent.pendingBindingRequests...)
 		}))
+		require.NoError(t, sendErr)
 		require.Len(t, packets.sentPackets, 2)
-		for _, raw := range packets.sentPackets {
-			assert.Equal(t, expected, priorityOf(t, raw))
+		want := capturedBindingRequestExpectation{
+			username:     captureRemoteUfrag + ":" + captureLocalUfrag,
+			role:         Controlling,
+			tieBreaker:   captureTieBreaker,
+			priority:     expected,
+			useCandidate: true,
+			remotePwd:    captureRemotePwd,
+			localPwd:     captureLocalPwd,
+			attrOrder: []stun.AttrType{
+				stun.AttrUsername,
+				stun.AttrUseCandidate,
+				stun.AttrICEControlling,
+				stun.AttrPriority,
+				stun.AttrMessageIntegrity,
+				stun.AttrFingerprint,
+			},
 		}
+		msg0 := assertCapturedBindingRequest(t, packets.sentPackets[0], want)
+		msg1 := assertCapturedBindingRequest(t, packets.sentPackets[1], want)
+		assert.NotEqual(t, msg0.TransactionID, msg1.TransactionID)
+		assert.False(t, msg0.Contains(DefaultNominationAttribute))
+		assert.False(t, msg1.Contains(DefaultNominationAttribute))
+
+		require.Len(t, pending, 2)
+		assert.Equal(t, msg0.TransactionID, pending[0].transactionID)
+		assert.Equal(t, msg1.TransactionID, pending[1].transactionID)
+		for _, req := range pending {
+			assert.True(t, req.isControlling)
+			assert.True(t, req.isUseCandidate)
+			assert.Nil(t, req.nominationValue)
+		}
+		assert.Equal(t, uint64(2), pair.RequestsSent())
+	})
+
+	t.Run("piggyback order and single queue advance", func(t *testing.T) {
+		agent, local, remote, packets, expected := setup(t)
+		ackPkt := fakeDtlsPacket("ack-me")
+		flight1 := fakeDtlsPacket("flight-one")
+		flight2 := fakeDtlsPacket("flight-two")
+		agent.SetDTLSCallback(func([]byte, net.Addr) {})
+		agent.ReportDTLSPacket(ackPkt)
+		require.True(t, agent.Piggyback([][]byte{flight1, flight2}, nil))
+
+		var idxAfterControlling, idxAfterControlled, idxAfterNomination int
+		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
+			pair := agent.addPair(local, remote)
+			ctrlSel := &controllingSelector{agent: agent, log: agent.log}
+			ctldSel := &controlledSelector{agent: agent, log: agent.log}
+
+			ctrlSel.PingCandidate(local, remote)
+			agent.piggyback.mu.Lock()
+			idxAfterControlling = agent.piggyback.packetsIndex
+			agent.piggyback.mu.Unlock()
+
+			ctldSel.PingCandidate(local, remote)
+			agent.piggyback.mu.Lock()
+			idxAfterControlled = agent.piggyback.packetsIndex
+			agent.piggyback.mu.Unlock()
+
+			ctrlSel.nominatePair(pair)
+			agent.piggyback.mu.Lock()
+			idxAfterNomination = agent.piggyback.packetsIndex
+			agent.piggyback.mu.Unlock()
+		}))
+
+		assert.Equal(t, 1, idxAfterControlling)
+		assert.Equal(t, 0, idxAfterControlled)
+		assert.Equal(t, 1, idxAfterNomination)
+
+		require.Len(t, packets.sentPackets, 3)
+		wantAck := DTLSInSTUNAckAttribute{crc32.ChecksumIEEE(ackPkt)}
+
+		assertPiggyback := func(t *testing.T, msg *stun.Message, wantPayload []byte) {
+			t.Helper()
+			var gotAck DTLSInSTUNAckAttribute
+			require.NoError(t, gotAck.GetFrom(msg))
+			assert.Equal(t, wantAck, gotAck)
+			var gotData DTLSInSTUNAttribute
+			require.NoError(t, gotData.GetFrom(msg))
+			assert.Equal(t, DTLSInSTUNAttribute(wantPayload), gotData)
+		}
+
+		msg0 := assertCapturedBindingRequest(t, packets.sentPackets[0], capturedBindingRequestExpectation{
+			username:     captureRemoteUfrag + ":" + captureLocalUfrag,
+			role:         Controlling,
+			tieBreaker:   captureTieBreaker,
+			priority:     expected,
+			useCandidate: false,
+			remotePwd:    captureRemotePwd,
+			localPwd:     captureLocalPwd,
+			attrOrder: []stun.AttrType{
+				stun.AttrUsername,
+				stun.AttrICEControlling,
+				stun.AttrPriority,
+				stun.AttrDtlsInStunAck,
+				stun.AttrDtlsInStun,
+				stun.AttrMessageIntegrity,
+				stun.AttrFingerprint,
+			},
+		})
+		assertPiggyback(t, msg0, flight1)
+
+		msg1 := assertCapturedBindingRequest(t, packets.sentPackets[1], capturedBindingRequestExpectation{
+			username:     captureRemoteUfrag + ":" + captureLocalUfrag,
+			role:         Controlled,
+			tieBreaker:   captureTieBreaker,
+			priority:     expected,
+			useCandidate: false,
+			remotePwd:    captureRemotePwd,
+			localPwd:     captureLocalPwd,
+			attrOrder: []stun.AttrType{
+				stun.AttrUsername,
+				stun.AttrICEControlled,
+				stun.AttrPriority,
+				stun.AttrDtlsInStunAck,
+				stun.AttrDtlsInStun,
+				stun.AttrMessageIntegrity,
+				stun.AttrFingerprint,
+			},
+		})
+		assertPiggyback(t, msg1, flight2)
+
+		msg2 := assertCapturedBindingRequest(t, packets.sentPackets[2], capturedBindingRequestExpectation{
+			username:     captureRemoteUfrag + ":" + captureLocalUfrag,
+			role:         Controlling,
+			tieBreaker:   captureTieBreaker,
+			priority:     expected,
+			useCandidate: true,
+			remotePwd:    captureRemotePwd,
+			localPwd:     captureLocalPwd,
+			attrOrder: []stun.AttrType{
+				stun.AttrUsername,
+				stun.AttrUseCandidate,
+				stun.AttrICEControlling,
+				stun.AttrPriority,
+				stun.AttrDtlsInStunAck,
+				stun.AttrDtlsInStun,
+				stun.AttrMessageIntegrity,
+				stun.AttrFingerprint,
+			},
+		})
+		assertPiggyback(t, msg2, flight1)
+	})
+
+	t.Run("consent revoked skips send and pending tracking", func(t *testing.T) {
+		agent, local, remote, packets, _ := setup(t)
+		var pair *CandidatePair
+		var pending []bindingRequest
+		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
+			pair = agent.addPair(local, remote)
+			pair.consentRevoked = true
+			sel := &controllingSelector{agent: agent, log: agent.log}
+			sel.PingCandidate(local, remote)
+			pending = append(pending, agent.pendingBindingRequests...)
+		}))
+		assert.Empty(t, packets.sentPackets)
+		assert.Empty(t, pending)
+		assert.Zero(t, pair.RequestsSent())
 	})
 }

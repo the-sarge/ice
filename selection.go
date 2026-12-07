@@ -105,19 +105,7 @@ func (s *controllingSelector) nominatePair(pair *CandidatePair) {
 	// order to nominate a candidate pair (Section 8.1.1).  The controlled
 	// agent MUST NOT include the USE-CANDIDATE attribute in a Binding
 	// request.
-	attributes := []stun.Setter{
-		stun.BindingRequest,
-		stun.TransactionID,
-		stun.NewUsername(s.agent.remoteUfrag + ":" + s.agent.localUfrag),
-		UseCandidate(),
-		AttrControlling(s.agent.tieBreaker),
-		PriorityAttr(pair.Local.prflxPriority()),
-	}
-	attributes = s.agent.appendPiggybackAttributes(attributes)
-	attributes = append(attributes,
-		stun.NewShortTermIntegrity(s.agent.remotePwd),
-		stun.Fingerprint)
-	msg, err := stun.Build(attributes...)
+	msg, err := s.agent.buildBindingRequest(Controlling, pair.Local, nominationIntent{useCandidate: true})
 	if err != nil {
 		s.log.Errorf("failed to build binding request for nomination: %w", err)
 
@@ -225,19 +213,7 @@ func (s *controllingSelector) HandleSuccessResponse(
 }
 
 func (s *controllingSelector) PingCandidate(local, remote Candidate) {
-	attributes := []stun.Setter{
-		stun.BindingRequest,
-		stun.TransactionID,
-		stun.NewUsername(s.agent.remoteUfrag + ":" + s.agent.localUfrag),
-		AttrControlling(s.agent.tieBreaker),
-		PriorityAttr(local.prflxPriority()),
-	}
-	attributes = s.agent.appendPiggybackAttributes(attributes)
-	attributes = append(attributes,
-		stun.NewShortTermIntegrity(s.agent.remotePwd),
-		stun.Fingerprint)
-
-	msg, err := stun.Build(attributes...)
+	msg, err := s.agent.buildBindingRequest(Controlling, local, nominationIntent{})
 	if err != nil {
 		s.log.Errorf("failed to build binding request for ping (controlling): %w", err)
 
@@ -382,19 +358,7 @@ func (s *controlledSelector) ContactCandidates() {
 }
 
 func (s *controlledSelector) PingCandidate(local, remote Candidate) {
-	attributes := []stun.Setter{
-		stun.BindingRequest,
-		stun.TransactionID,
-		stun.NewUsername(s.agent.remoteUfrag + ":" + s.agent.localUfrag),
-		AttrControlled(s.agent.tieBreaker),
-		PriorityAttr(local.prflxPriority()),
-	}
-	attributes = s.agent.appendPiggybackAttributes(attributes)
-	attributes = append(attributes,
-		stun.NewShortTermIntegrity(s.agent.remotePwd),
-		stun.Fingerprint)
-
-	msg, err := stun.Build(attributes...)
+	msg, err := s.agent.buildBindingRequest(Controlled, local, nominationIntent{})
 	if err != nil {
 		s.log.Errorf("failed to build binding request for ping (controlled): %w", err)
 
