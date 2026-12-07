@@ -19,7 +19,7 @@ const (
 )
 
 // NominationAttribute represents a STUN Nomination attribute.
-type NominationAttribute struct {
+type NominationAttribute struct { //nolint:recvcheck // stun.Setter uses value receiver; stun.Getter requires pointer receiver
 	Value uint32
 }
 
@@ -53,9 +53,9 @@ func (a NominationAttribute) AddTo(m *stun.Message) error {
 func (a NominationAttribute) AddToWithType(m *stun.Message, attrType stun.AttrType) error {
 	// Store as 4 bytes with first byte as 0
 	v := make([]byte, 4)
-	v[1] = byte(a.Value >> 16) //nolint:gosec
-	v[2] = byte(a.Value >> 8)  //nolint:gosec
-	v[3] = byte(a.Value)       //nolint:gosec
+	v[1] = byte(a.Value >> 16) //nolint:gosec // intentional 24-bit big-endian byte extraction
+	v[2] = byte(a.Value >> 8)  //nolint:gosec // intentional 24-bit big-endian byte extraction
+	v[3] = byte(a.Value)       //nolint:gosec // intentional 24-bit big-endian byte extraction
 
 	m.Add(attrType, v)
 

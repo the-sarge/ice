@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPriority_GetFrom(t *testing.T) { //nolint:dupl
+func TestPriority_GetFrom(t *testing.T) {
 	m := new(stun.Message)
 	var priority PriorityAttr
 	require.ErrorIs(t, stun.ErrAttributeNotFound, priority.GetFrom(m))

@@ -142,7 +142,7 @@ func (a *Agent) Piggyback(datagrams [][]byte, _ net.Addr) bool {
 	return !a.piggyback.connected
 }
 
-func (a *Agent) reportPiggybacking(packet []byte, acks []uint32, rAddr net.Addr) { //nolint:cyclop
+func (a *Agent) reportPiggybacking(packet []byte, acks []uint32, rAddr net.Addr) {
 	var dtlsCallback func(packet []byte, rAddr net.Addr)
 	a.piggyback.mu.Lock()
 	defer func() {

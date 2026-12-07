@@ -188,7 +188,9 @@ func TestSharedPacketConn_ConcurrentLastCloserOnlyClosesUnderlying(t *testing.T)
 		wg.Add(1)
 		go func(wrapper *sharedPacketConn) {
 			defer wg.Done()
-			require.NoError(t, wrapper.Close())
+			if closeErr := wrapper.Close(); closeErr != nil {
+				t.Errorf("wrapper.Close failed: %v", closeErr)
+			}
 		}(w)
 	}
 	wg.Wait()

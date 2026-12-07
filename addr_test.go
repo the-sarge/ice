@@ -26,7 +26,7 @@ func TestParseAddrFromIface_ErrFromParseAddr(t *testing.T) {
 	require.Error(t, err, "expected error from parseAddr for unknown net.Addr type")
 	require.Zero(t, port)
 	require.Zero(t, nt)
-	require.True(t, !ip.IsValid(), "ip should be zero value when error is returned")
+	require.False(t, ip.IsValid(), "ip should be zero value when error is returned")
 }
 
 func TestParseAddr_ErrorBranches(t *testing.T) {
@@ -90,7 +90,8 @@ func TestIPAddrToNetIP_Error_InvalidBytes(t *testing.T) {
 	got, err := ipAddrToNetIP(bad, "")
 	require.Equal(t, netip.Addr{}, got, "should return zero addr on error")
 	require.Error(t, err)
-	require.IsType(t, ipConvertError{}, err)
+	var convertErr ipConvertError
+	require.ErrorAs(t, err, &convertErr)
 	require.Contains(t, err.Error(), "failed to convert IP")
 }
 

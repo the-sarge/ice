@@ -11,10 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/ice/v5/internal/fakenet"
 	"github.com/pion/stun/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pion/ice/v5/internal/fakenet"
 )
 
 const (
@@ -55,15 +56,15 @@ func createRenominationTestAgent(t *testing.T, controlling bool) (*Agent, Candid
 	t.Helper()
 
 	agent, err := NewAgent(WithRenomination(func() uint32 { return 1 }))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	agent.setRole(controlling)
 
 	local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	return agent, local, remote
 }
@@ -74,11 +75,11 @@ func TestNominationAttribute(t *testing.T) {
 		attr := NominationAttribute{Value: 0x123456}
 
 		err := attr.AddTo(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		var parsed NominationAttribute
 		err = parsed.GetFrom(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, uint32(0x123456), parsed.Value)
 	})
 
@@ -88,11 +89,11 @@ func TestNominationAttribute(t *testing.T) {
 		attr := NominationAttribute{Value: maxValue}
 
 		err := attr.AddTo(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		var parsed NominationAttribute
 		err = parsed.GetFrom(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, maxValue, parsed.Value)
 	})
 
@@ -117,9 +118,9 @@ func TestRenominationConfiguration(t *testing.T) {
 
 		return nominationCounter
 	}))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer func() {
-		assert.NoError(t, agent.Close())
+		require.NoError(t, agent.Close())
 	}()
 
 	assert.True(t, agent.enableRenomination)
@@ -134,9 +135,9 @@ func TestRenominationConfiguration(t *testing.T) {
 
 func TestControlledSelectorNominationAcceptance(t *testing.T) {
 	agent, err := NewAgent(WithRenomination(DefaultNominationValueGenerator()))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer func() {
-		assert.NoError(t, agent.Close())
+		require.NoError(t, agent.Close())
 	}()
 
 	selector := &controlledSelector{agent: agent, log: agent.log}
@@ -166,9 +167,9 @@ func TestControlledSelectorNominationDisabled(t *testing.T) {
 	config := []AgentOption{}
 
 	agent, err := NewAgent(config...)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	defer func() {
-		assert.NoError(t, agent.Close())
+		require.NoError(t, agent.Close())
 	}()
 
 	selector := &controlledSelector{agent: agent, log: agent.log}
@@ -242,9 +243,9 @@ func TestAgentRenominateCandidate(t *testing.T) {
 
 			return nominationCounter
 		}))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		// Set up credentials for STUN authentication
@@ -258,10 +259,10 @@ func TestAgentRenominateCandidate(t *testing.T) {
 
 		// Create test candidates with mock connection
 		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Mock the connection for the local candidate to avoid nil pointer
 		mockConn := &fakenet.MockPacketConn{}
@@ -312,11 +313,13 @@ func TestAgentRenominateCandidate(t *testing.T) {
 			},
 		} {
 			oldSlot := agent.getSelector().PendingNomination()
+			var renominateErr error
 			require.NoError(t, agent.loop.Run(t.Context(), func(context.Context) {
 				invalidate()
 				oldSlot.Store(&pendingNomination{local: local, remote: remote})
-				assert.NoError(t, agent.RenominateCandidate(local, remote))
+				renominateErr = agent.RenominateCandidate(local, remote)
 			}))
+			require.NoError(t, renominateErr)
 			require.Eventually(t, func() bool {
 				return agent.getSelector().PendingNomination().Load() == nil
 			}, time.Second, 10*time.Millisecond)
@@ -330,11 +333,11 @@ func TestAgentRenominateCandidate(t *testing.T) {
 	t.Run("non-controlling agent cannot renominate", func(t *testing.T) {
 		agent, local, remote := createRenominationTestAgent(t, false)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		err := agent.RenominateCandidate(local, remote)
-		assert.Error(t, err)
+		require.Error(t, err)
 		assert.Contains(t, err.Error(), "only controlling agent can renominate")
 	})
 
@@ -342,21 +345,21 @@ func TestAgentRenominateCandidate(t *testing.T) {
 		config := []AgentOption{}
 
 		agent, err := NewAgent(config...)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		agent.setRole(true)
 
 		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		err = agent.RenominateCandidate(local, remote)
-		assert.Error(t, err)
+		require.Error(t, err)
 		assert.Contains(t, err.Error(), "renomination is not enabled")
 	})
 
@@ -368,24 +371,40 @@ func TestAgentRenominateCandidate(t *testing.T) {
 		conn := &mockPacketConnWithCapture{}
 		localHost.conn = conn
 
+		var (
+			queueErr      error
+			renominateErr error
+			pending       *pendingNomination
+			pendingReqs   int
+		)
 		require.NoError(t, agent.loop.Run(t.Context(), func(context.Context) {
 			pair := agent.addPair(local, remote)
 			pair.state = CandidatePairStateSucceeded
-			assert.NoError(t, agent.RenominateCandidate(local, remote))
+			queueErr = agent.RenominateCandidate(local, remote)
+			if queueErr != nil {
+				return
+			}
 			pair.state = CandidatePairStateFailed
 
 			slot := agent.getSelector().PendingNomination()
-			assert.NoError(t, agent.renominateCandidate(slot))
-			assert.Nil(t, slot.Load())
-			assert.Empty(t, agent.pendingBindingRequests)
-			assert.Empty(t, conn.sentPackets)
+			renominateErr = agent.renominateCandidate(slot)
+			if renominateErr != nil {
+				return
+			}
+			pending = slot.Load()
+			pendingReqs = len(agent.pendingBindingRequests)
 		}))
+		require.NoError(t, queueErr)
+		require.NoError(t, renominateErr)
+		assert.Nil(t, pending)
+		assert.Zero(t, pendingReqs)
+		assert.Empty(t, conn.sentPackets)
 	})
 
 	t.Run("renomination with non-existent candidate pair is dropped", func(t *testing.T) {
 		agent, local, remote := createRenominationTestAgent(t, true)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		err := agent.RenominateCandidate(local, remote)
@@ -447,9 +466,9 @@ func TestSendNominationRequest(t *testing.T) {
 
 			return nominationCounter
 		}))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		// Set up credentials for STUN authentication
@@ -462,10 +481,10 @@ func TestSendNominationRequest(t *testing.T) {
 
 		// Create test candidates
 		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Mock connection to capture sent messages
 		mockConn := &mockPacketConnWithCapture{}
@@ -477,19 +496,19 @@ func TestSendNominationRequest(t *testing.T) {
 		// Test sendNominationRequest directly
 		nominationValue := uint32(123)
 		err = agent.sendNominationRequest(pair, nominationValue)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Verify message was sent
-		assert.True(t, len(mockConn.sentPackets) > 0)
+		assert.NotEmpty(t, mockConn.sentPackets)
 
 		// Parse the sent STUN message
 		msg := &stun.Message{}
 		err = msg.UnmarshalBinary(mockConn.sentPackets[0])
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Verify it's a binding request
-		assert.True(t, msg.Type.Method == stun.MethodBinding)
-		assert.True(t, msg.Type.Class == stun.ClassRequest)
+		assert.Equal(t, stun.MethodBinding, msg.Type.Method)
+		assert.Equal(t, stun.ClassRequest, msg.Type.Class)
 
 		// Verify USE-CANDIDATE is present
 		assert.True(t, msg.Contains(stun.AttrUseCandidate))
@@ -497,7 +516,7 @@ func TestSendNominationRequest(t *testing.T) {
 		// Verify nomination attribute is present
 		var nomination NominationAttribute
 		err = nomination.GetFrom(msg)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, nominationValue, nomination.Value)
 
 		attributeIndexes := make(map[stun.AttrType]int)
@@ -518,9 +537,9 @@ func TestSendNominationRequest(t *testing.T) {
 		config := []AgentOption{}
 
 		agent, err := NewAgent(config...)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		// Set up credentials
@@ -532,10 +551,10 @@ func TestSendNominationRequest(t *testing.T) {
 		agent.isControlling.Store(true)
 
 		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		mockConn := &mockPacketConnWithCapture{}
 		local.conn = mockConn
@@ -544,12 +563,12 @@ func TestSendNominationRequest(t *testing.T) {
 
 		// Send nomination with value 0 (should not include nomination attribute)
 		err = agent.sendNominationRequest(pair, 0)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Parse the sent message
 		msg := &stun.Message{}
 		err = msg.UnmarshalBinary(mockConn.sentPackets[0])
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Verify USE-CANDIDATE is present
 		assert.True(t, msg.Contains(stun.AttrUseCandidate))
@@ -557,7 +576,7 @@ func TestSendNominationRequest(t *testing.T) {
 		// Verify nomination attribute is NOT present
 		var nomination NominationAttribute
 		err = nomination.GetFrom(msg)
-		assert.Error(t, err) // Should fail since attribute is not present
+		require.Error(t, err) // Should fail since attribute is not present
 	})
 }
 
@@ -565,13 +584,13 @@ func TestRenominationErrorCases(t *testing.T) {
 	t.Run("getNominationValue with nil generator", func(t *testing.T) {
 		// Try to create agent with nil generator - should fail
 		_, err := NewAgent(WithRenomination(nil))
-		assert.ErrorIs(t, err, ErrInvalidNominationValueGenerator)
+		require.ErrorIs(t, err, ErrInvalidNominationValueGenerator)
 
 		// Create agent without renomination for testing
 		agent, err := NewAgent()
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		// Should return 0 when no generator is set
@@ -581,9 +600,9 @@ func TestRenominationErrorCases(t *testing.T) {
 
 	t.Run("STUN message build with invalid attributes", func(t *testing.T) {
 		agent, err := NewAgent(WithRenomination(func() uint32 { return 1 }))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		// Set up minimal credentials but missing remote password
@@ -595,10 +614,10 @@ func TestRenominationErrorCases(t *testing.T) {
 		agent.isControlling.Store(true)
 
 		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		mockConn := &mockPacketConnWithCapture{}
 		local.conn = mockConn
@@ -608,7 +627,7 @@ func TestRenominationErrorCases(t *testing.T) {
 		// This should succeed even with missing remote password
 		// as the STUN library will still build the message
 		err = agent.sendNominationRequest(pair, 1)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 	})
 }
 
@@ -619,11 +638,11 @@ func TestNominationValueBoundaries(t *testing.T) {
 
 		m := &stun.Message{}
 		err := attr.AddTo(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		var parsed NominationAttribute
 		err = parsed.GetFrom(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, maxValue, parsed.Value)
 	})
 
@@ -632,11 +651,11 @@ func TestNominationValueBoundaries(t *testing.T) {
 
 		m := &stun.Message{}
 		err := attr.AddTo(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		var parsed NominationAttribute
 		err = parsed.GetFrom(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, uint32(0), parsed.Value)
 	})
 
@@ -647,11 +666,11 @@ func TestNominationValueBoundaries(t *testing.T) {
 
 		m := &stun.Message{}
 		err := attr.AddTo(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		var parsed NominationAttribute
 		err = parsed.GetFrom(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Should be truncated to 24-bit value
 		expectedValue := overflowValue & 0xFFFFFF
@@ -665,7 +684,7 @@ func TestNominationValueBoundaries(t *testing.T) {
 
 		var nomination NominationAttribute
 		err := nomination.GetFrom(m)
-		assert.Error(t, err)
+		require.Error(t, err)
 		assert.Equal(t, stun.ErrAttributeSizeInvalid, err)
 	})
 
@@ -676,17 +695,17 @@ func TestNominationValueBoundaries(t *testing.T) {
 
 		m := &stun.Message{}
 		err := attr.AddToWithType(m, customAttrType)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Try to read with default type - should fail
 		var parsed1 NominationAttribute
 		err = parsed1.GetFrom(m)
-		assert.Error(t, err)
+		require.Error(t, err)
 
 		// Read with custom type - should succeed
 		var parsed2 NominationAttribute
 		err = parsed2.GetFromWithType(m, customAttrType)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, uint32(12345), parsed2.Value)
 	})
 
@@ -696,27 +715,27 @@ func TestNominationValueBoundaries(t *testing.T) {
 
 		m := &stun.Message{}
 		err := setter.AddTo(m)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Verify the attribute was added with custom type
 		var parsed NominationAttribute
 		err = parsed.GetFromWithType(m, customAttrType)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, uint32(98765), parsed.Value)
 
 		// Verify it wasn't added with default type
 		var parsedDefault NominationAttribute
 		err = parsedDefault.GetFrom(m)
-		assert.Error(t, err)
+		require.Error(t, err)
 	})
 }
 
 func TestControlledSelectorWithActualSTUNMessages(t *testing.T) {
 	t.Run("HandleBindingRequest with nomination attribute", func(t *testing.T) {
 		agent, err := NewAgent(WithRenomination(DefaultNominationValueGenerator()))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		// Set up credentials for STUN
@@ -730,10 +749,10 @@ func TestControlledSelectorWithActualSTUNMessages(t *testing.T) {
 
 		// Create test candidates
 		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Mock connection for response
 		mockConn := &mockPacketConnWithCapture{}
@@ -749,7 +768,7 @@ func TestControlledSelectorWithActualSTUNMessages(t *testing.T) {
 			stun.NewShortTermIntegrity(agent.localPwd),
 			stun.Fingerprint,
 		)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Handle the binding request
 		selector.HandleBindingRequest(msg, local, remote)
@@ -768,7 +787,7 @@ func TestControlledSelectorWithActualSTUNMessages(t *testing.T) {
 			stun.NewShortTermIntegrity(agent.localPwd),
 			stun.Fingerprint,
 		)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Handle the second binding request
 		selector.HandleBindingRequest(msg2, local, remote)
@@ -786,7 +805,7 @@ func TestControlledSelectorWithActualSTUNMessages(t *testing.T) {
 			stun.NewShortTermIntegrity(agent.localPwd),
 			stun.Fingerprint,
 		)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Handle the third binding request
 		selector.HandleBindingRequest(msg3, local, remote)
@@ -797,9 +816,9 @@ func TestControlledSelectorWithActualSTUNMessages(t *testing.T) {
 
 	t.Run("HandleBindingRequest without nomination attribute", func(t *testing.T) {
 		agent, err := NewAgent(WithRenomination(DefaultNominationValueGenerator()))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		agent.localUfrag = testLocalUfrag
@@ -811,10 +830,10 @@ func TestControlledSelectorWithActualSTUNMessages(t *testing.T) {
 		selector.Start()
 
 		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		mockConn := &mockPacketConnWithCapture{}
 		local.conn = mockConn
@@ -829,7 +848,7 @@ func TestControlledSelectorWithActualSTUNMessages(t *testing.T) {
 			stun.NewShortTermIntegrity(agent.localPwd),
 			stun.Fingerprint,
 		)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Handle the binding request
 		selector.HandleBindingRequest(msg, local, remote)
@@ -845,9 +864,9 @@ func TestInvalidRenominationConfig(t *testing.T) {
 
 		// Without renomination, agent should work fine
 		agent, err := NewAgent(config...)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent.Close())
+			require.NoError(t, agent.Close())
 		}()
 
 		// Agent should be created successfully without renomination
@@ -862,9 +881,9 @@ func TestInvalidRenominationConfig(t *testing.T) {
 	t.Run("different generator behaviors", func(t *testing.T) {
 		// Test constant generator
 		agent1, err := NewAgent(WithRenomination(func() uint32 { return 42 }))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent1.Close())
+			require.NoError(t, agent1.Close())
 		}()
 
 		value1 := agent1.getNominationValue()
@@ -879,9 +898,9 @@ func TestInvalidRenominationConfig(t *testing.T) {
 
 			return counter
 		}))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, agent2.Close())
+			require.NoError(t, agent2.Close())
 		}()
 
 		value3 := agent2.getNominationValue()
@@ -893,9 +912,9 @@ func TestInvalidRenominationConfig(t *testing.T) {
 	t.Run("controlled agent handles renomination regardless of local config", func(t *testing.T) {
 		// Create controlled agent with renomination DISABLED
 		controlledAgent, err := NewAgent()
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer func() {
-			assert.NoError(t, controlledAgent.Close())
+			require.NoError(t, controlledAgent.Close())
 		}()
 
 		// Set up as controlled (non-controlling)
@@ -933,8 +952,8 @@ func TestAgentWithCustomNominationAttribute(t *testing.T) {
 			WithRenomination(func() uint32 { return 100 }),
 			WithNominationAttribute(customAttr),
 		)
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		// Verify the agent has the custom attribute configured
 		assert.Equal(t, stun.AttrType(customAttr), agent.nominationAttribute)
@@ -944,8 +963,8 @@ func TestAgentWithCustomNominationAttribute(t *testing.T) {
 		agentConfig := []AgentOption{}
 
 		agent, err := NewAgent(agentConfig...)
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		// Verify the agent has the default attribute
 		assert.Equal(t, stun.AttrType(0xC001), agent.nominationAttribute)
@@ -959,8 +978,8 @@ func TestAgentWithCustomNominationAttribute(t *testing.T) {
 			WithRenomination(func() uint32 { return 200 }),
 			WithNominationAttribute(customAttr),
 		)
-		assert.NoError(t, err)
-		defer agent.Close() //nolint:errcheck
+		require.NoError(t, err)
+		defer agent.Close()
 
 		assert.Equal(t, stun.AttrType(customAttr), agent.nominationAttribute)
 	})
@@ -968,6 +987,6 @@ func TestAgentWithCustomNominationAttribute(t *testing.T) {
 	t.Run("WithNominationAttribute returns error for invalid value", func(t *testing.T) {
 		// Test that 0x0000 is rejected as invalid
 		_, err := NewAgent(WithNominationAttribute(0x0000))
-		assert.ErrorIs(t, err, ErrInvalidNominationAttribute)
+		require.ErrorIs(t, err, ErrInvalidNominationAttribute)
 	})
 }

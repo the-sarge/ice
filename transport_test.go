@@ -16,13 +16,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/ice/v5/internal/taskloop"
 	"github.com/pion/logging"
 	"github.com/pion/stun/v5"
 	"github.com/pion/transport/v5/packetio"
 	"github.com/pion/transport/v5/test"
 	"github.com/pion/transport/v5/vnet"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pion/ice/v5/internal/taskloop"
 )
 
 type deadlineCandidate struct {
@@ -103,7 +104,7 @@ func testTimeout(t *testing.T, conn *Conn, timeout time.Duration) {
 			return
 		}
 	}
-	t.Fatalf("Connection failed to time out in time. (expected timeout: %v)", timeout) //nolint
+	t.Fatalf("Connection failed to time out in time. (expected timeout: %v)", timeout)
 }
 
 func TestTimeout(t *testing.T) {
@@ -252,24 +253,39 @@ func connect(tb testing.TB, aAgent, bAgent *Agent, options ...[]GatherOption) (*
 
 func connectGathered(tb testing.TB, aAgent, bAgent *Agent) (*Conn, *Conn) {
 	tb.Helper()
-	accepted := make(chan struct{})
-	var aConn *Conn
-
-	go func() {
-		var acceptErr error
-		bUfrag, bPwd, acceptErr := bAgent.GetLocalUserCredentials()
-		require.NoError(tb, acceptErr)
-		aConn, acceptErr = aAgent.Accept(context.TODO(), bUfrag, bPwd)
-		require.NoError(tb, acceptErr)
-		close(accepted)
-	}()
+	bUfrag, bPwd, err := bAgent.GetLocalUserCredentials()
+	require.NoError(tb, err)
 	aUfrag, aPwd, err := aAgent.GetLocalUserCredentials()
 	require.NoError(tb, err)
-	bConn, err := bAgent.Dial(context.TODO(), aUfrag, aPwd)
-	require.NoError(tb, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	accepted := make(chan struct{})
+	var (
+		aConn     *Conn
+		acceptErr error
+	)
+
+	go func() {
+		aConn, acceptErr = aAgent.Accept(ctx, bUfrag, bPwd)
+		close(accepted)
+		if acceptErr != nil {
+			cancel()
+		}
+	}()
+	bConn, dialErr := bAgent.Dial(ctx, aUfrag, aPwd)
+	if dialErr != nil {
+		cancel()
+	}
 
 	// Ensure accepted
 	<-accepted
+	if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) && !errors.Is(acceptErr, ErrCanceledByCaller) {
+		require.NoError(tb, acceptErr)
+	}
+	require.NoError(tb, dialErr)
+	require.NoError(tb, acceptErr)
 
 	return aConn, bConn
 }
@@ -377,16 +393,19 @@ func TestConnStats(t *testing.T) {
 	require.NoError(t, err)
 	defer closePipe(t, ca, cb)
 
-	var wg sync.WaitGroup
+	var (
+		wg      sync.WaitGroup
+		readErr error
+	)
 	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		buf := make([]byte, 10)
-		_, err := cb.Read(buf)
-		require.NoError(t, err)
-		wg.Done()
+		_, readErr = cb.Read(buf)
 	}()
 
 	wg.Wait()
+	require.NoError(t, readErr)
 
 	require.Equal(t, uint64(10), ca.BytesSent())
 	require.Equal(t, uint64(10), cb.BytesReceived())
@@ -967,16 +986,16 @@ func TestRemoteLocalAddr(t *testing.T) {
 
 		// Assert addresses
 		require.Equal(t, aLAddr.String(),
-			fmt.Sprintf("%s:%d", vnetLocalIPA, bRAddr.(*net.UDPAddr).Port), //nolint:forcetypeassert
+			fmt.Sprintf("%s:%d", vnetLocalIPA, bRAddr.(*net.UDPAddr).Port),
 		)
 		require.Equal(t, bLAddr.String(),
-			fmt.Sprintf("%s:%d", vnetLocalIPB, aRAddr.(*net.UDPAddr).Port), //nolint:forcetypeassert
+			fmt.Sprintf("%s:%d", vnetLocalIPB, aRAddr.(*net.UDPAddr).Port),
 		)
 		require.Equal(t, aRAddr.String(),
-			fmt.Sprintf("%s:%d", vnetGlobalIPB, bLAddr.(*net.UDPAddr).Port), //nolint:forcetypeassert
+			fmt.Sprintf("%s:%d", vnetGlobalIPB, bLAddr.(*net.UDPAddr).Port),
 		)
 		require.Equal(t, bRAddr.String(),
-			fmt.Sprintf("%s:%d", vnetGlobalIPA, aLAddr.(*net.UDPAddr).Port), //nolint:forcetypeassert
+			fmt.Sprintf("%s:%d", vnetGlobalIPA, aLAddr.(*net.UDPAddr).Port),
 		)
 	})
 }

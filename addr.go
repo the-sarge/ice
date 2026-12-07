@@ -244,12 +244,12 @@ const (
 )
 
 var (
-	ipv6ULAPrefix       = netip.MustParsePrefix("fc00::/7")  //nolint:gochecknoglobals
-	ipv66To4Prefix      = netip.MustParsePrefix("2002::/16") //nolint:gochecknoglobals
-	ipv6TeredoPrefix    = netip.MustParsePrefix("2001::/32") //nolint:gochecknoglobals
-	ipv6V4CompatPrefix  = netip.MustParsePrefix("::/96")     //nolint:gochecknoglobals
-	ipv6SiteLocalPrefix = netip.MustParsePrefix("fec0::/10") //nolint:gochecknoglobals
-	ipv66BonePrefix     = netip.MustParsePrefix("3ffe::/16") //nolint:gochecknoglobals
+	ipv6ULAPrefix       = netip.MustParsePrefix("fc00::/7")
+	ipv66To4Prefix      = netip.MustParsePrefix("2002::/16")
+	ipv6TeredoPrefix    = netip.MustParsePrefix("2001::/32")
+	ipv6V4CompatPrefix  = netip.MustParsePrefix("::/96")
+	ipv6SiteLocalPrefix = netip.MustParsePrefix("fec0::/10")
+	ipv66BonePrefix     = netip.MustParsePrefix("3ffe::/16")
 )
 
 // ipAddressPrecedence returns the precedence of addr. If addr is not valid (for

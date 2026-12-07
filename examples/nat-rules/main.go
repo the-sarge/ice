@@ -20,8 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pion/ice/v5"
 	"github.com/pion/logging"
+
+	"github.com/pion/ice/v5"
 )
 
 const (
@@ -297,7 +298,7 @@ func buildScopedCatchAllScenario() scenario {
 	}
 }
 
-func runScenario(ctx context.Context, sc scenario) error { //nolint:cyclop
+func runScenario(ctx context.Context, sc scenario) error {
 	fmt.Printf("\n=~~++= %s (%s) =~~++=\n%s\n", sc.Title, sc.Key, sc.Description)
 	printRules(sc.RewriteRules)
 
@@ -337,7 +338,7 @@ func runScenario(ctx context.Context, sc scenario) error { //nolint:cyclop
 		}()
 	}
 
-	agent, err := ice.NewAgent(opts...) //nolint:contextcheck
+	agent, err := ice.NewAgent(opts...)
 	if err != nil {
 		return fmt.Errorf("scenario %s: create agent: %w", sc.Key, err)
 	}
@@ -371,7 +372,7 @@ func runScenario(ctx context.Context, sc scenario) error { //nolint:cyclop
 		return fmt.Errorf("scenario %s: set candidate handler: %w", sc.Key, err)
 	}
 
-	if err := agent.Gather(gatherOptions...); err != nil { //nolint:contextcheck
+	if err := agent.Gather(gatherOptions...); err != nil {
 		return fmt.Errorf("scenario %s: gather: %w", sc.Key, err)
 	}
 
@@ -381,7 +382,7 @@ func runScenario(ctx context.Context, sc scenario) error { //nolint:cyclop
 		return fmt.Errorf("scenario %s: context canceled: %w", sc.Key, ctx.Err())
 	case <-done:
 	case <-time.After(timeout):
-		return fmt.Errorf("scenario %s: gather timed out after %s", sc.Key, timeout) //nolint:err113
+		return fmt.Errorf("scenario %s: gather timed out after %s", sc.Key, timeout)
 	}
 
 	mu.Lock()

@@ -35,7 +35,7 @@ func validateLocalCredentials(ufrag, pwd string) error {
 // Seeding random generator each time limits number of generated sequence to 31-bits,
 // and causes collision on low time accuracy environments.
 // Use global random generator seeded by crypto grade random.
-var globalMathRandomGenerator = randutil.NewMathRandomGenerator() //nolint:gochecknoglobals
+var globalMathRandomGenerator = randutil.NewMathRandomGenerator()
 
 // generateCandidateID generates a public SDP candidate ID; cryptographic randomness is not required.
 func generateCandidateID() string {

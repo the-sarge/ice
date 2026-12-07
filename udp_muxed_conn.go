@@ -200,7 +200,7 @@ func (c *udpMuxedConn) SetWriteDeadline(time.Time) error {
 	return nil
 }
 
-func (c *udpMuxedConn) abortWrite() error { //nolint:unparam // Required by writeAborter; the watchdog logs errors.
+func (c *udpMuxedConn) abortWrite() error {
 	c.params.Mux.scheduleWriteAbort(&c.activeWrites)
 
 	return nil
@@ -283,7 +283,7 @@ func (c *udpMuxedConn) writePacket(
 	sourceAddrPort netip.AddrPort,
 	sourceAddr *net.UDPAddr,
 ) error {
-	pkt := c.params.BufferPool.Get().(*bufferHolder) //nolint:forcetypeassert
+	pkt := c.params.BufferPool.Get().(*bufferHolder) //nolint:forcetypeassert // BufferPool only stores *bufferHolder
 	if cap(pkt.buf) < len(data) {
 		c.params.BufferPool.Put(pkt)
 

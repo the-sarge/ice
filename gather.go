@@ -17,11 +17,12 @@ import (
 	"time"
 
 	"github.com/pion/dtls/v4"
-	"github.com/pion/ice/v5/internal/fakenet"
-	stunx "github.com/pion/ice/v5/internal/stun"
 	"github.com/pion/logging"
 	"github.com/pion/stun/v5"
 	"github.com/pion/turn/v6"
+
+	"github.com/pion/ice/v5/internal/fakenet"
+	stunx "github.com/pion/ice/v5/internal/stun"
 )
 
 // GatherOption configures a gathering pass.
@@ -312,8 +313,6 @@ func closeConnAndLog(c io.Closer, log logging.LeveledLogger, msg string, args ..
 // The first pass sets local credentials, Later credential changes clear candidates and
 // remote credentials and restart connectivity checks.
 // Each pass signals completion with a nil candidate. Call Gather again to gather more candidates.
-//
-//nolint:cyclop
 func (a *Agent) Gather(opts ...GatherOption) error {
 	config, err := newGatherConfig(opts...)
 	if err != nil {
@@ -403,7 +402,7 @@ func (a *Agent) startGatherGeneration(config *gatherConfig) {
 	}
 }
 
-func (a *Agent) validateGatherConfig(config *gatherConfig) error { //nolint:cyclop
+func (a *Agent) validateGatherConfig(config *gatherConfig) error {
 	if a.lite && (len(config.candidateTypes) != 1 || config.candidateTypes[0] != CandidateTypeHost) {
 		return ErrLiteUsingNonHostCandidates
 	}
@@ -538,7 +537,6 @@ func (a *Agent) gatherServerReflexiveCandidates(ctx context.Context, wg *sync.Wa
 	}
 }
 
-//nolint:gocognit,gocyclo,cyclop,maintidx
 func (a *Agent) gatherCandidatesLocal(ctx context.Context, config *gatherConfig, generation uint64) {
 	localUfrag, mdnsMode := config.localUfrag, config.mDNSMode
 	networks := map[string]struct{}{}
@@ -743,7 +741,6 @@ func shouldFilterLocationTracked(candidateIP net.IP) bool {
 	return shouldFilterLocationTrackedIP(addr)
 }
 
-//nolint:gocognit,cyclop
 func (a *Agent) gatherCandidatesLocalUDPMux(
 	ctx context.Context,
 	generation uint64,
@@ -845,7 +842,6 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 	return nil
 }
 
-//nolint:gocognit,cyclop
 func (a *Agent) gatherCandidatesSrflxMapped(ctx context.Context, config *gatherConfig, generation uint64) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -969,7 +965,6 @@ func (a *Agent) gatherCandidatesSrflxMapped(ctx context.Context, config *gatherC
 	}
 }
 
-//nolint:gocognit,cyclop
 func (a *Agent) gatherCandidatesSrflxUDPMux(
 	ctx context.Context,
 	urls []*stun.URI,
@@ -985,8 +980,8 @@ func (a *Agent) gatherCandidatesSrflxUDPMux(
 			continue
 		}
 
-		for i := range urls {
-			if !urlSupportsSrflxGathering(*urls[i]) {
+		for _, u := range urls {
+			if !urlSupportsSrflxGathering(*u) {
 				continue
 			}
 
@@ -1057,7 +1052,7 @@ func (a *Agent) gatherCandidatesSrflxUDPMux(
 						a.log.Warnf("Failed to append srflx mux candidate to localCandidates: %v", err)
 						a.cleanupCandidate(cand, conn, "failed")
 					}
-				}(*urls[i], networkType.String(), udpAddr)
+				}(*u, networkType.String(), udpAddr)
 			}
 		}
 	}
@@ -1084,7 +1079,6 @@ func getXORMappedAddr(
 	return mux.GetXORMappedAddr(serverAddr, deadline)
 }
 
-//nolint:cyclop,gocognit
 func (a *Agent) gatherCandidatesSrflx(ctx context.Context, config *gatherConfig, generation uint64) {
 	urls, localAddrs := config.urls, a.filteredLocalAddrs(config.localAddrs, CandidateTypeServerReflexive)
 	var wg sync.WaitGroup
@@ -1152,7 +1146,7 @@ func (a *Agent) gatherCandidatesSrflx(ctx context.Context, config *gatherConfig,
 		ip := xorAddr.IP
 		port := xorAddr.Port
 
-		lAddr := conn.LocalAddr().(*net.UDPAddr) //nolint:forcetypeassert
+		lAddr := conn.LocalAddr().(*net.UDPAddr) //nolint:forcetypeassert // conn was created by ListenUDP
 		srflxConfig := CandidateServerReflexiveConfig{
 			Network:   network,
 			Address:   ip.String(),
@@ -1183,14 +1177,14 @@ func (a *Agent) gatherCandidatesSrflx(ctx context.Context, config *gatherConfig,
 			continue
 		}
 
-		for i := range urls {
-			if !urlSupportsSrflxGathering(*urls[i]) {
+		for _, u := range urls {
+			if !urlSupportsSrflxGathering(*u) {
 				continue
 			}
 
 			if !useFilteredLocalAddrs {
 				wg.Add(1)
-				go gatherForURL(*urls[i], networkType.String(), &net.UDPAddr{IP: nil, Port: 0})
+				go gatherForURL(*u, networkType.String(), &net.UDPAddr{IP: nil, Port: 0})
 
 				continue
 			}
@@ -1205,7 +1199,7 @@ func (a *Agent) gatherCandidatesSrflx(ctx context.Context, config *gatherConfig,
 
 				wg.Add(1)
 				go gatherForURL(
-					*urls[i],
+					*u,
 					networkType.String(),
 					&net.UDPAddr{IP: localAddrs[j].addr.AsSlice(), Zone: localAddrs[j].addr.Zone(), Port: 0},
 				)
@@ -1214,7 +1208,6 @@ func (a *Agent) gatherCandidatesSrflx(ctx context.Context, config *gatherConfig,
 	}
 }
 
-//nolint:maintidx,gocognit,gocyclo,cyclop
 func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig, generation uint64) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -1255,7 +1248,7 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig,
 		for _, networkType := range networkTypes {
 			network := networkType.String()
 			bindAddrs := []string{}
-			if !useFilteredLocalAddrs { // nolint:nestif
+			if !useFilteredLocalAddrs {
 				if networkType.IsIPv6() {
 					bindAddrs = append(bindAddrs, "[::]:0")
 				} else {
@@ -1305,8 +1298,8 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig,
 							return
 						}
 
-						relAddr = locConn.LocalAddr().(*net.UDPAddr).IP.String() //nolint:forcetypeassert
-						relPort = locConn.LocalAddr().(*net.UDPAddr).Port        //nolint:forcetypeassert
+						relAddr = locConn.LocalAddr().(*net.UDPAddr).IP.String() //nolint:forcetypeassert // UDP socket LocalAddr is *net.UDPAddr
+						relPort = locConn.LocalAddr().(*net.UDPAddr).Port        //nolint:forcetypeassert // UDP socket LocalAddr is *net.UDPAddr
 						relayProtocol = udp
 						needsTURNServerAddr = true
 					case a.proxyDialer != nil && urlProto == stun.ProtoTypeTCP &&
@@ -1318,8 +1311,8 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig,
 							return
 						}
 
-						relAddr = conn.LocalAddr().(*net.TCPAddr).IP.String() //nolint:forcetypeassert
-						relPort = conn.LocalAddr().(*net.TCPAddr).Port        //nolint:forcetypeassert
+						relAddr = conn.LocalAddr().(*net.TCPAddr).IP.String() //nolint:forcetypeassert // assumes custom proxy dialer LocalAddr returns *net.TCPAddr
+						relPort = conn.LocalAddr().(*net.TCPAddr).Port        //nolint:forcetypeassert // assumes custom proxy dialer LocalAddr returns *net.TCPAddr
 						switch url.Scheme {
 						case stun.SchemeTypeTURN:
 							relayProtocol = tcp
@@ -1344,8 +1337,8 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig,
 							return
 						}
 
-						relAddr = conn.LocalAddr().(*net.TCPAddr).IP.String() //nolint:forcetypeassert
-						relPort = conn.LocalAddr().(*net.TCPAddr).Port        //nolint:forcetypeassert
+						relAddr = conn.LocalAddr().(*net.TCPAddr).IP.String() //nolint:forcetypeassert // TCP socket LocalAddr is *net.TCPAddr
+						relPort = conn.LocalAddr().(*net.TCPAddr).Port        //nolint:forcetypeassert // TCP socket LocalAddr is *net.TCPAddr
 						relayProtocol = tcp
 						locConn = turn.NewSTUNConn(conn)
 					case urlProto == stun.ProtoTypeUDP && url.Scheme == stun.SchemeTypeTURNS:
@@ -1365,7 +1358,7 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig,
 
 						conn, connectErr := dtls.Client(&fakenet.PacketConn{Conn: udpConn}, udpConn.RemoteAddr(),
 							dtls.WithServerName(url.Host),
-							dtls.WithInsecureSkipVerify(a.insecureSkipVerify), //nolint:gosec
+							dtls.WithInsecureSkipVerify(a.insecureSkipVerify),
 							dtls.WithLoggerFactory(a.loggerFactory),
 						)
 						if connectErr != nil {
@@ -1386,8 +1379,8 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig,
 							return
 						}
 
-						relAddr = conn.LocalAddr().(*net.UDPAddr).IP.String() //nolint:forcetypeassert
-						relPort = conn.LocalAddr().(*net.UDPAddr).Port        //nolint:forcetypeassert
+						relAddr = conn.LocalAddr().(*net.UDPAddr).IP.String() //nolint:forcetypeassert // UDP socket LocalAddr is *net.UDPAddr
+						relPort = conn.LocalAddr().(*net.UDPAddr).Port        //nolint:forcetypeassert // UDP socket LocalAddr is *net.UDPAddr
 						relayProtocol = relayProtocolDTLS
 						locConn = &fakenet.PacketConn{Conn: conn}
 					case urlProto == stun.ProtoTypeTCP && url.Scheme == stun.SchemeTypeTURNS:
@@ -1407,7 +1400,7 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig,
 
 						conn := tls.Client(tcpConn, &tls.Config{
 							ServerName:         url.Host,
-							InsecureSkipVerify: a.insecureSkipVerify, //nolint:gosec
+							InsecureSkipVerify: a.insecureSkipVerify, //nolint:gosec // user-configured WithInsecureSkipVerify option
 						})
 
 						if hsErr := conn.HandshakeContext(ctx); hsErr != nil {
@@ -1419,8 +1412,8 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig,
 							return
 						}
 
-						relAddr = conn.LocalAddr().(*net.TCPAddr).IP.String() //nolint:forcetypeassert
-						relPort = conn.LocalAddr().(*net.TCPAddr).Port        //nolint:forcetypeassert
+						relAddr = conn.LocalAddr().(*net.TCPAddr).IP.String() //nolint:forcetypeassert // TCP socket LocalAddr is *net.TCPAddr
+						relPort = conn.LocalAddr().(*net.TCPAddr).Port        //nolint:forcetypeassert // TCP socket LocalAddr is *net.TCPAddr
 						relayProtocol = relayProtocolTLS
 						locConn = turn.NewSTUNConn(conn)
 					default:
@@ -1474,7 +1467,7 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, config *gatherConfig,
 						}
 					}
 
-					rAddr := relayConn.LocalAddr().(*net.UDPAddr) //nolint:forcetypeassert
+					rAddr := relayConn.LocalAddr().(*net.UDPAddr) //nolint:forcetypeassert // TURN Allocate returns a UDP PacketConn
 					if shouldFilterLocationTracked(rAddr.IP) {
 						closeRelayConn()
 						client.Close()
@@ -1570,7 +1563,7 @@ func (a *Agent) createRelayCandidate(
 	return nil
 }
 
-func (a *Agent) addRelayCandidates(ctx context.Context, generation uint64, networkTypes []NetworkType, ep relayEndpoint) { //nolint:cyclop
+func (a *Agent) addRelayCandidates(ctx context.Context, generation uint64, networkTypes []NetworkType, ep relayEndpoint) {
 	if ep.conn == nil || ep.address == nil {
 		return
 	}

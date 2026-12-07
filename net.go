@@ -7,9 +7,10 @@ import (
 	"net"
 	"net/netip"
 
-	"github.com/pion/ice/v5/internal/netutil"
 	"github.com/pion/logging"
 	"github.com/pion/transport/v5"
+
+	"github.com/pion/ice/v5/internal/netutil"
 )
 
 type ifaceAddr struct {
@@ -44,7 +45,6 @@ func isZeros(ip net.IP) bool {
 	return true
 }
 
-//nolint:gocognit,cyclop
 func localInterfaces(
 	n transport.Net,
 	interfaceFilter func(string) (keep bool),
@@ -126,7 +126,6 @@ func localInterfaces(
 	return filteredIfaces, ipAddrs, nil
 }
 
-//nolint:cyclop
 func listenUDPInPortRange(
 	netTransport transport.Net,
 	log logging.LeveledLogger,
@@ -161,7 +160,7 @@ func listenUDPInPortRange(
 
 		c, e := netTransport.ListenUDP(network, addr)
 		if e == nil {
-			return c, e //nolint:nilerr
+			return c, nil
 		}
 		log.Debugf("Failed to listen %s: %v", lAddr.String(), e)
 		if netutil.IsAddrUnavailable(e) {

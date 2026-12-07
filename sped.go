@@ -10,7 +10,7 @@ import (
 )
 
 // DTLSInSTUNAttribute is a STUN attribute for carrying DTLS embedded in STUN.
-type DTLSInSTUNAttribute []byte
+type DTLSInSTUNAttribute []byte //nolint:recvcheck // stun.Setter uses value receiver; stun.Getter requires pointer receiver
 
 // AddTo adds DTLS-in-STUN attribute to message.
 func (d DTLSInSTUNAttribute) AddTo(m *stun.Message) error {
@@ -33,7 +33,7 @@ func (d *DTLSInSTUNAttribute) GetFrom(m *stun.Message) error {
 
 // DTLSInSTUNAckAttribute is a STUN attribute for acknowledging the receipt
 // of DTLS packets (embedded in STUN or without embedding).
-type DTLSInSTUNAckAttribute []uint32
+type DTLSInSTUNAckAttribute []uint32 //nolint:recvcheck // stun.Setter uses value receiver; stun.Getter requires pointer receiver
 
 // ACKs are 32-bit values, and the attribute can carry up to four of them.
 const (

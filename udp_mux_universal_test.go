@@ -13,11 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/ice/v5/internal/fakenet"
-	stunx "github.com/pion/ice/v5/internal/stun"
 	"github.com/pion/logging"
 	"github.com/pion/stun/v5"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pion/ice/v5/internal/fakenet"
+	stunx "github.com/pion/ice/v5/internal/stun"
 )
 
 func TestUniversalUDPMux_QueuedSTUNDuringInitialization(t *testing.T) {
@@ -104,7 +105,7 @@ func testMuxSrflxConnection(t *testing.T, udpMux *UniversalUDPMuxDefault, ufrag 
 		_ = pktConn.Close()
 	}()
 
-	remoteConn, err := net.DialUDP(network, nil, &net.UDPAddr{ // nolint
+	remoteConn, err := net.DialUDP(network, nil, &net.UDPAddr{
 		Port: udpMux.LocalAddr().(*net.UDPAddr).Port,
 	})
 	require.NoError(t, err, "error dialing test UDP connection")
@@ -159,7 +160,7 @@ func testMuxSrflxConnection(t *testing.T, udpMux *UniversalUDPMuxDefault, ufrag 
 	// After expire, we send STUN request again
 	// but we not receive response in 5 milliseconds and should get error here
 	address, err = udpMux.GetXORMappedAddr(remoteConn.LocalAddr(), time.Millisecond*5)
-	require.NotNil(t, err)
+	require.Error(t, err)
 	require.Nil(t, address)
 }
 
@@ -327,7 +328,7 @@ type wrappedUDPAddr struct {
 
 func TestUniversalUDPMux_GetXORMappedAddr_CustomAddrCacheKey(t *testing.T) {
 	serverAddr := &wrappedUDPAddr{UDPAddr: &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 3478}}
-	serverAddrPort := canonicalAddrPort(serverAddr.UDPAddr.AddrPort())
+	serverAddrPort := canonicalAddrPort(serverAddr.AddrPort())
 	mappedAddr := &stun.XORMappedAddress{IP: net.IPv4(203, 0, 113, 1), Port: 5000}
 	transaction, err := stunx.NewXORMappedAddrTransaction()
 	require.NoError(t, err)

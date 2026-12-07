@@ -20,7 +20,7 @@ func newECNPacketReader(conn net.PacketConn) (packetReader, error) {
 	// Match only raw sockets so promoted UDP methods cannot bypass wrappers.
 	udp, ok := conn.(*net.UDPConn)
 	if !ok {
-		return nil, nil //nolint:nilnil
+		return nil, nil //nolint:nilnil // nil reader signals fallback to standard ReadFrom
 	}
 	raw, err := udp.SyscallConn()
 	if err != nil {
@@ -30,8 +30,8 @@ func newECNPacketReader(conn net.PacketConn) (packetReader, error) {
 	// Try both families so dual-stack sockets can report ECN for either.
 	var ipv4Err, ipv6Err error
 	if err = raw.Control(func(fd uintptr) {
-		ipv4Err = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_RECVTOS, 1)        //nolint:gosec // Unix file descriptors fit in int.
-		ipv6Err = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_RECVTCLASS, 1) //nolint:gosec // Unix file descriptors fit in int.
+		ipv4Err = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_RECVTOS, 1)
+		ipv6Err = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_RECVTCLASS, 1)
 	}); err != nil {
 		return nil, err
 	}

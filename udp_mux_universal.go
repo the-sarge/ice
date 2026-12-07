@@ -12,10 +12,11 @@ import (
 	"os"
 	"time"
 
-	stunx "github.com/pion/ice/v5/internal/stun"
 	"github.com/pion/logging"
 	"github.com/pion/stun/v5"
 	"github.com/pion/transport/v5"
+
+	stunx "github.com/pion/ice/v5/internal/stun"
 )
 
 // UniversalUDPMux allows multiple connections to go over a single UDP port for
@@ -116,7 +117,7 @@ func (m *UniversalUDPMuxDefault) GetRelayedAddr(net.Addr, time.Duration) (*net.A
 // (e.g. STUN URL) to be able to support multiple STUN/TURN servers
 // and return a unique connection per server.
 func (m *UniversalUDPMuxDefault) GetConnForURL(ufrag string, url string, addr net.Addr) (net.PacketConn, error) {
-	return m.UDPMuxDefault.GetConn(fmt.Sprintf("%s%s", ufrag, url), addr)
+	return m.GetConn(fmt.Sprintf("%s%s", ufrag, url), addr)
 }
 
 // ReadFrom is called by UDPMux connWorker and handles packets coming from the STUN server discovering a mapped address.
@@ -231,7 +232,7 @@ func (m *UniversalUDPMuxDefault) GetXORMappedAddrContext(
 
 	addr, err := transaction.Get(ctx, deadline, func(ctx context.Context, request []byte) error {
 		if _, writeErr := m.writePacket(ctx, request, serverAddr); writeErr != nil {
-			return fmt.Errorf("%w: %s", errWriteSTUNMessage, writeErr) //nolint:errorlint
+			return fmt.Errorf("%w: %s", errWriteSTUNMessage, writeErr) //nolint:errorlint // wraps only errWriteSTUNMessage sentinel
 		}
 
 		return nil
@@ -251,7 +252,7 @@ func (m *UniversalUDPMuxDefault) GetXORMappedAddrContext(
 
 func (m *UniversalUDPMuxDefault) writePacket(ctx context.Context, packet []byte, addr net.Addr) (int, error) {
 	if m.UDPMuxDefault != nil && m.UDPMuxDefault.params.UDPConn != nil {
-		return m.UDPMuxDefault.writeToContext(ctx, packet, addr)
+		return m.writeToContext(ctx, packet, addr)
 	}
 
 	return m.params.UDPConn.WriteTo(packet, addr)

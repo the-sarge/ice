@@ -32,7 +32,7 @@ var (
 
 // RunPacketConn runs the transaction on a dedicated packet connection. The
 // transaction reads responses from conn while Get owns retransmission timing.
-func (t *XORMappedAddrTransaction) RunPacketConn( //nolint:cyclop
+func (t *XORMappedAddrTransaction) RunPacketConn(
 	ctx context.Context,
 	conn net.PacketConn,
 	serverAddr net.Addr,
@@ -45,7 +45,7 @@ func (t *XORMappedAddrTransaction) RunPacketConn( //nolint:cyclop
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
-	defer conn.SetDeadline(time.Time{}) //nolint:errcheck
+	defer conn.SetDeadline(time.Time{}) //nolint:errcheck // best-effort deadline reset on return
 
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -152,7 +152,7 @@ func (t *XORMappedAddrTransaction) ID() [stun.TransactionIDSize]byte {
 
 // Get runs the transaction and waits for its result. A non-positive timeout
 // expires before sending.
-func (t *XORMappedAddrTransaction) Get( //nolint:cyclop
+func (t *XORMappedAddrTransaction) Get(
 	ctx context.Context,
 	timeout time.Duration,
 	send func(context.Context, []byte) error,
@@ -254,7 +254,7 @@ func (t *XORMappedAddrTransaction) HandleResponse(msg *stun.Message) bool {
 		}
 	}
 	if err != nil {
-		t.complete(nil, fmt.Errorf("%w: %v", errGetXorMappedAddrResponse, err)) //nolint:errorlint
+		t.complete(nil, fmt.Errorf("%w: %v", errGetXorMappedAddrResponse, err)) //nolint:errorlint // wraps only errGetXorMappedAddrResponse sentinel
 
 		return true
 	}

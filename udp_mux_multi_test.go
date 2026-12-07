@@ -7,6 +7,7 @@ package ice
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"testing"
@@ -61,21 +62,25 @@ func TestMultiUDPMux(t *testing.T) {
 	}()
 
 	wg := sync.WaitGroup{}
+	var err1, err2 error
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		testMultiUDPMuxConnections(t, udpMuxMulti, stdNet, nil, "ufrag1", udp)
+		err1 = testMultiUDPMuxConnections(udpMuxMulti, stdNet, nil, "ufrag1", udp)
 	}()
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		testMultiUDPMuxConnections(t, udpMuxMulti, stdNet, nil, "ufrag2", udp4)
+		err2 = testMultiUDPMuxConnections(udpMuxMulti, stdNet, nil, "ufrag2", udp4)
 	}()
 
-	testMultiUDPMuxConnections(t, udpMuxMulti, stdNet, nil, "ufrag3", udp6)
+	err3 := testMultiUDPMuxConnections(udpMuxMulti, stdNet, nil, "ufrag3", udp6)
 
 	wg.Wait()
+	require.NoError(t, err3)
+	require.NoError(t, err1)
+	require.NoError(t, err2)
 
 	require.NoError(t, udpMuxMulti.Close())
 
@@ -101,44 +106,57 @@ func TestMultiUDPMux_GetConnByUfrag_NoMuxes(t *testing.T) {
 }
 
 func testMultiUDPMuxConnections(
-	t *testing.T,
 	udpMuxMulti *MultiUDPMuxDefault,
 	networkNet transport.Net,
 	localIP net.IP,
 	ufrag string,
 	network string,
-) {
-	t.Helper()
-
+) error {
 	addrs := udpMuxMulti.GetListenAddresses()
 	pktConns := make([]net.PacketConn, 0, len(addrs))
+	defer func() {
+		for _, c := range pktConns {
+			_ = c.Close()
+		}
+	}()
 	for _, addr := range addrs {
 		udpAddr, ok := addr.(*net.UDPAddr)
-		require.True(t, ok)
+		if !ok {
+			return fmt.Errorf("listen addr %T is not *net.UDPAddr", addr)
+		}
 		if network == udp4 && udpAddr.IP.To4() == nil {
 			continue
 		} else if network == udp6 && udpAddr.IP.To4() != nil {
 			continue
 		}
 		c, err := udpMuxMulti.GetConn(ufrag, addr)
-		require.NoError(t, err, "error retrieving muxed connection for ufrag")
+		if err != nil {
+			return fmt.Errorf("error retrieving muxed connection for ufrag %s: %w", ufrag, err)
+		}
 		pktConns = append(pktConns, c)
 	}
-	defer func() {
-		for _, c := range pktConns {
-			_ = c.Close()
-		}
-	}()
 
 	// Try talking with each PacketConn
 	for _, pktConn := range pktConns {
 		remoteAddr, ok := pktConn.LocalAddr().(*net.UDPAddr)
-		require.True(t, ok)
+		if !ok {
+			return fmt.Errorf("pktConn.LocalAddr() %T is not *net.UDPAddr", pktConn.LocalAddr())
+		}
 		remoteConn, err := networkNet.DialUDP(network, &net.UDPAddr{IP: localIP}, remoteAddr)
-		require.NoError(t, err, "error dialing test UDP connection")
-		testMuxConnectionPair(t, pktConn, remoteConn, ufrag)
-		require.NoError(t, remoteConn.Close())
+		if err != nil {
+			return fmt.Errorf("error dialing test UDP connection: %w", err)
+		}
+		if err := testMuxConnectionPair(pktConn, remoteConn, ufrag); err != nil {
+			_ = remoteConn.Close()
+
+			return err
+		}
+		if err := remoteConn.Close(); err != nil {
+			return err
+		}
 	}
+
+	return nil
 }
 
 func TestUnspecifiedUDPMux(t *testing.T) {
@@ -152,7 +170,7 @@ func TestUnspecifiedUDPMux(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, udpMuxMulti.muxes, 2)
 
-	testMultiUDPMuxConnections(t, udpMuxMulti, remoteNet, net.ParseIP(udpMuxTestPeerIP), "ufrag", udp4)
+	require.NoError(t, testMultiUDPMuxConnections(udpMuxMulti, remoteNet, net.ParseIP(udpMuxTestPeerIP), "ufrag", udp4))
 	require.NoError(t, udpMuxMulti.Close())
 }
 

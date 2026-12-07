@@ -205,7 +205,7 @@ func (m *TCPMuxDefault) closeAndLogError(closer io.Closer) {
 	}
 }
 
-func (m *TCPMuxDefault) handleConn(conn net.Conn) { //nolint:cyclop
+func (m *TCPMuxDefault) handleConn(conn net.Conn) {
 	buf := make([]byte, 512)
 
 	if m.params.FirstStunBindTimeout > 0 {

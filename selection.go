@@ -128,7 +128,7 @@ func (s *controllingSelector) nominatePair(pair *CandidatePair) {
 	s.agent.sendBindingRequest(msg, pair.Local, pair.Remote)
 }
 
-func (s *controllingSelector) HandleBindingRequest(message *stun.Message, local, remote Candidate) { //nolint:cyclop
+func (s *controllingSelector) HandleBindingRequest(message *stun.Message, local, remote Candidate) {
 	s.agent.sendBindingSuccess(message, local, remote)
 
 	pair := s.agent.findPair(local, remote)
@@ -407,7 +407,6 @@ func (s *controlledSelector) PingCandidate(local, remote Candidate) {
 func (s *controlledSelector) HandleSuccessResponse(
 	message *stun.Message, local, remote Candidate, remoteAddr netip.AddrPort,
 ) {
-	//nolint:godox
 	// TODO according to the standard we should specifically answer a failed nomination:
 	// https://tools.ietf.org/html/rfc8445#section-7.3.1.5
 	// If the controlled agent does not accept the request from the
@@ -449,7 +448,7 @@ func (s *controlledSelector) HandleSuccessResponse(
 	s.agent.reportPiggybackingFromMessage(message, remote)
 }
 
-func (s *controlledSelector) HandleBindingRequest(message *stun.Message, local, remote Candidate) { //nolint:cyclop
+func (s *controlledSelector) HandleBindingRequest(message *stun.Message, local, remote Candidate) {
 	pair := s.agent.findPair(local, remote)
 	if pair == nil {
 		pair = s.agent.addPair(local, remote)
@@ -468,7 +467,7 @@ func (s *controlledSelector) HandleBindingRequest(message *stun.Message, local, 
 		}
 	}
 
-	if hasUseCandidate || hasValidNomination { //nolint:nestif
+	if hasUseCandidate || hasValidNomination {
 		// https://tools.ietf.org/html/rfc8445#section-7.3.1.5
 
 		// Check if we should accept this nomination based on renomination rules

@@ -173,10 +173,9 @@ type addressRewriteMapper struct {
 	rulesByCandidateType map[CandidateType][]*addressRewriteRuleMapping
 }
 
-//nolint:gocognit,gocyclo,cyclop
 func newAddressRewriteMapper(rules []AddressRewriteRule) (*addressRewriteMapper, error) {
 	if len(rules) == 0 {
-		return nil, nil //nolint:nilnil
+		return nil, nil //nolint:nilnil // nil mapper means no rewrite rules configured
 	}
 
 	mapper := &addressRewriteMapper{
@@ -256,7 +255,7 @@ func newAddressRewriteMapper(rules []AddressRewriteRule) (*addressRewriteMapper,
 	}
 
 	if len(mapper.rulesByCandidateType) == 0 {
-		return nil, nil //nolint:nilnil
+		return nil, nil //nolint:nilnil // nil mapper means no rewrite rules configured
 	}
 
 	return mapper, nil

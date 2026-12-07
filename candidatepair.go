@@ -113,7 +113,7 @@ func (p *CandidatePair) priority() uint64 {
 		return p.priorityOverride
 	}
 
-	var g, d uint32 //nolint:varnamelen // clearer to use g and d here
+	var g, d uint32
 	if p.iceRoleControlling {
 		g = p.Local.Priority()
 		d = p.Remote.Priority()

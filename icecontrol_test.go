@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestControlled_GetFrom(t *testing.T) { //nolint:dupl
+func TestControlled_GetFrom(t *testing.T) {
 	m := new(stun.Message)
 	var attrCtr AttrControlled
 	require.ErrorIs(t, stun.ErrAttributeNotFound, attrCtr.GetFrom(m))
@@ -32,7 +32,7 @@ func TestControlled_GetFrom(t *testing.T) { //nolint:dupl
 	})
 }
 
-func TestControlling_GetFrom(t *testing.T) { //nolint:dupl
+func TestControlling_GetFrom(t *testing.T) {
 	m := new(stun.Message)
 	var attrCtr AttrControlling
 	require.ErrorIs(t, stun.ErrAttributeNotFound, attrCtr.GetFrom(m))
@@ -53,13 +53,13 @@ func TestControlling_GetFrom(t *testing.T) { //nolint:dupl
 	})
 }
 
-func TestControl_GetFrom(t *testing.T) { //nolint:cyclop
+func TestControl_GetFrom(t *testing.T) {
 	t.Run("Blank", func(t *testing.T) {
 		m := new(stun.Message)
 		var c AttrControl
 		require.ErrorIs(t, stun.ErrAttributeNotFound, c.GetFrom(m))
 	})
-	t.Run("Controlling", func(t *testing.T) { //nolint:dupl
+	t.Run("Controlling", func(t *testing.T) {
 		m := new(stun.Message)
 		var attCtr AttrControl
 		require.ErrorIs(t, stun.ErrAttributeNotFound, attCtr.GetFrom(m))
@@ -80,7 +80,7 @@ func TestControl_GetFrom(t *testing.T) { //nolint:cyclop
 			require.True(t, stun.IsAttrSizeInvalid(err))
 		})
 	})
-	t.Run("Controlled", func(t *testing.T) { //nolint:dupl
+	t.Run("Controlled", func(t *testing.T) {
 		m := new(stun.Message)
 		var attrCtrl AttrControl
 		require.ErrorIs(t, stun.ErrAttributeNotFound, attrCtrl.GetFrom(m))

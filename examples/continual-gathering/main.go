@@ -14,8 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/pion/ice/v5"
 	"github.com/pion/transport/v5/netchange"
+
+	"github.com/pion/ice/v5"
 )
 
 func main() {
@@ -36,7 +37,7 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, mode string, interval time.Duration) error { //nolint:cyclop
+func run(ctx context.Context, mode string, interval time.Duration) error {
 	detector, err := netchange.NewDetector(
 		netchange.WithPlatformTimeout(interval),
 		netchange.WithPollInterval(interval),
@@ -50,7 +51,7 @@ func run(ctx context.Context, mode string, interval time.Duration) error { //nol
 		}
 	}()
 
-	agent, err := ice.NewAgent(ice.WithNet(detector)) //nolint:contextcheck // NewAgent has no context option.
+	agent, err := ice.NewAgent(ice.WithNet(detector))
 	if err != nil {
 		return err
 	}
@@ -86,7 +87,7 @@ func run(ctx context.Context, mode string, interval time.Duration) error { //nol
 			return checkErr
 		}
 		fmt.Printf("Network changes: %v\n", changes)
-		if err = agent.Gather( //nolint:contextcheck // Gather uses the agent's lifetime context.
+		if err = agent.Gather(
 			ice.WithNetworkTypes([]ice.NetworkType{ice.NetworkTypeUDP4, ice.NetworkTypeUDP6}),
 			ice.WithCandidateTypes([]ice.CandidateType{ice.CandidateTypeHost}),
 		); err != nil {
