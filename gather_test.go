@@ -2322,7 +2322,7 @@ func TestAddRelayCandidatesWithRewriteAcceptedOwnerAndTeardown(t *testing.T) {
 		defer test.CheckRoutines(t)()
 
 		appendRule := AddressRewriteRule{
-			External:        []string{"203.0.113.77"},
+			External:        []string{"203.0.113.88", "203.0.113.89"},
 			Local:           "198.51.100.77",
 			AsCandidateType: CandidateTypeRelay,
 			Mode:            AddressRewriteAppend,
@@ -2343,50 +2343,37 @@ func TestAddRelayCandidatesWithRewriteAcceptedOwnerAndTeardown(t *testing.T) {
 			eventsMu.Unlock()
 		}
 
-		gatherCtx, cancelGather := context.WithCancel(t.Context())
-		defer cancelGather()
-
 		var notifiedCount atomic.Int32
-		bothNotified := make(chan struct{})
-		failedDone := make(chan error, 1)
-		var triggerFailedOnce sync.Once
+		allNotified := make(chan struct{})
 		require.NoError(t, agent.OnCandidate(func(cand Candidate) {
 			if cand == nil {
 				return
 			}
 			recordEvent("accepted:" + cand.Address())
-			triggerFailedOnce.Do(func() {
-				// Cancel the gather context after ownership transfers to confirm
-				// late cancellation cannot release endpoint resources twice.
-				cancelGather()
-				go func() {
-					failedDone <- agent.loop.Run(t.Context(), func(context.Context) {
-						recordEvent("failed-start")
-						agent.updateConnectionState(ConnectionStateFailed)
-						recordEvent("failed-end")
-					})
-				}()
-			})
-			if notifiedCount.Add(1) == 2 {
-				close(bothNotified)
+			if notifiedCount.Add(1) == 3 {
+				close(allNotified)
 			}
 		}))
 
-		// Hold the loop while starting the multi-alias batch; OnCandidate queues
-		// a same-generation Failed transition as soon as the first alias is
-		// enqueued so it races against the second alias if they were separate tasks.
-		loopHeld := make(chan struct{})
-		releaseLoop := make(chan struct{})
-		holdDone := make(chan error, 1)
-		go func() {
-			holdDone <- agent.loop.Run(t.Context(), func(context.Context) {
-				close(loopHeld)
-				<-releaseLoop
-			})
-		}()
-		<-loopHeld
-
 		gen := agent.gatherGeneration
+		existingConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("203.0.113.88"), Port: 3478})
+		existingBase, err := NewCandidateRelay(&CandidateRelayConfig{
+			Network: udp, Component: ComponentRTP, Address: "203.0.113.88", Port: 3478,
+		})
+		require.NoError(t, err)
+		gateEntered := make(chan struct{})
+		gateRelease := make(chan struct{})
+		gatedExisting := &blockingEqualCandidate{
+			Candidate: existingBase,
+			matchAddr: "203.0.113.88",
+			entered:   gateEntered,
+			release:   gateRelease,
+		}
+		require.NoError(t, agent.addCandidate(t.Context(), gatedExisting, existingConn, &gen, false))
+
+		gatherCtx, cancelGather := context.WithCancel(t.Context())
+		defer cancelGather()
+
 		networkTypes := mustGatherConfig(t).networkTypes
 		newConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
 		var allocCloses, controlCloses atomic.Int32
@@ -2413,15 +2400,40 @@ func TestAddRelayCandidatesWithRewriteAcceptedOwnerAndTeardown(t *testing.T) {
 			})
 		}()
 
-		close(releaseLoop)
-		require.NoError(t, <-holdDone)
+		// Wait until alias 0 (2001:db8::1) took ownership and the batch paused at
+		// the duplicate middle alias before alias 2 (203.0.113.89) publishes.
+		<-gateEntered
+		// Cancel the gather context after ownership transfers to confirm late
+		// cancellation cannot release endpoint resources twice.
+		cancelGather()
+
+		var registeredBeforeFailed []string
+		failedSubmitting := make(chan struct{})
+		failedDone := make(chan error, 1)
+		go func() {
+			close(failedSubmitting)
+			failedDone <- agent.loop.Run(t.Context(), func(context.Context) {
+				recordEvent("failed-start")
+				for _, set := range agent.localCandidates {
+					for _, cand := range set {
+						registeredBeforeFailed = append(registeredBeforeFailed, cand.Address())
+					}
+				}
+				agent.updateConnectionState(ConnectionStateFailed)
+				recordEvent("failed-end")
+			})
+		}()
+		<-failedSubmitting
+
+		close(gateRelease)
 		<-batchDone
 		require.NoError(t, <-failedDone)
-		<-bothNotified
+		<-allNotified
 
 		// Because the batch runs in one loop task, Failed ran strictly after
-		// both aliases were admitted, tearing down both together and firing
-		// onClose once with zero leaked aliases.
+		// both unique aliases were admitted, saw both registered before teardown,
+		// tore down all together, and fired onClose once with zero leaked aliases.
+		require.ElementsMatch(t, []string{"203.0.113.88", "2001:db8::1", "203.0.113.89"}, registeredBeforeFailed)
 		candidates, err := agent.GetLocalCandidates()
 		require.NoError(t, err)
 		require.Empty(t, candidates)
@@ -2434,13 +2446,12 @@ func TestAddRelayCandidatesWithRewriteAcceptedOwnerAndTeardown(t *testing.T) {
 
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
-		acceptedFirstIdx := slices.Index(events, "accepted:2001:db8::1")
-		require.GreaterOrEqual(t, acceptedFirstIdx, 0)
-		require.Contains(t, events, "accepted:203.0.113.77")
+		require.Contains(t, events, "accepted:2001:db8::1")
+		require.Contains(t, events, "accepted:203.0.113.89")
 		failedStartIdx := slices.Index(events, "failed-start")
 		controlCloseIdx := slices.Index(events, "control-close")
 		failedEndIdx := slices.Index(events, "failed-end")
-		require.Greater(t, failedStartIdx, acceptedFirstIdx)
+		require.GreaterOrEqual(t, failedStartIdx, 0)
 		require.Greater(t, controlCloseIdx, failedStartIdx)
 		require.Less(t, controlCloseIdx, failedEndIdx)
 	})
@@ -2478,11 +2489,15 @@ func TestAddRelayCandidatesWithRewriteAcceptedOwnerAndTeardown(t *testing.T) {
 		networkTypes := mustGatherConfig(t).networkTypes
 		newConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
 		var allocCloses, controlCloses atomic.Int32
+		batchSubmitting := make(chan struct{})
+		failedSubmitting := make(chan struct{})
 		batchDone := make(chan struct{})
 		failedDone := make(chan error, 1)
+		var countAtFailedEntry int
 
 		go func() {
 			defer close(batchDone)
+			close(batchSubmitting)
 			agent.addRelayCandidates(t.Context(), gen, networkTypes, relayEndpoint{
 				network: udp,
 				address: net.ParseIP("2001:db8::1"),
@@ -2502,11 +2517,17 @@ func TestAddRelayCandidatesWithRewriteAcceptedOwnerAndTeardown(t *testing.T) {
 			})
 		}()
 		go func() {
+			close(failedSubmitting)
 			failedDone <- agent.loop.Run(t.Context(), func(context.Context) {
+				for _, set := range agent.localCandidates {
+					countAtFailedEntry += len(set)
+				}
 				agent.updateConnectionState(ConnectionStateFailed)
 			})
 		}()
 
+		<-batchSubmitting
+		<-failedSubmitting
 		close(releaseLoop)
 		require.NoError(t, <-holdDone)
 		<-batchDone
@@ -2516,11 +2537,13 @@ func TestAddRelayCandidatesWithRewriteAcceptedOwnerAndTeardown(t *testing.T) {
 		require.NoError(t, err)
 		require.Zero(t, allocCloses.Load())
 		if len(candidates) == 0 {
-			// Batch ran before Failed: both aliases were torn down together.
+			// Batch ran before Failed: both aliases were registered and torn down together.
+			require.Equal(t, 2, countAtFailedEntry)
 			require.Equal(t, int32(1), controlCloses.Load())
 			require.True(t, newConn.closed.Load())
 		} else {
-			// Failed ran before batch: both aliases admitted and remain writable.
+			// Failed ran before batch: zero aliases at Failed entry; batch admitted both writable.
+			require.Zero(t, countAtFailedEntry)
 			require.Len(t, candidates, 2)
 			require.Zero(t, controlCloses.Load())
 			require.False(t, newConn.closed.Load())
@@ -2549,6 +2572,122 @@ func TestAddRelayCandidatesWithRewriteAcceptedOwnerAndTeardown(t *testing.T) {
 		require.Equal(t, int32(1), controlCloses.Load())
 		require.True(t, newConn.closed.Load())
 	})
+}
+
+type blockingEqualCandidate struct {
+	Candidate
+
+	matchAddr string
+	entered   chan struct{}
+	release   chan struct{}
+	once      sync.Once
+}
+
+func (c *blockingEqualCandidate) Equal(other Candidate) bool {
+	if other != nil && other.Address() == c.matchAddr {
+		c.once.Do(func() {
+			close(c.entered)
+		})
+		<-c.release
+	}
+
+	return c.Candidate.Equal(other)
+}
+
+func TestAddRelayCandidatesWithRewriteShutdownAbortStopsLaterAliases(t *testing.T) {
+	defer test.CheckRoutines(t)()
+
+	appendRule := AddressRewriteRule{
+		External:        []string{"203.0.113.88", "203.0.113.89"},
+		Local:           "198.51.100.77",
+		AsCandidateType: CandidateTypeRelay,
+		Mode:            AddressRewriteAppend,
+	}
+	agent, err := NewAgent(
+		WithNet(newHostGatherNet(nil)),
+		WithMulticastDNSMode(MulticastDNSModeDisabled),
+		WithAddressRewriteRules(appendRule),
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, agent.Close()) }()
+
+	var notifiedMu sync.Mutex
+	var notified []string
+	require.NoError(t, agent.OnCandidate(func(cand Candidate) {
+		if cand == nil {
+			return
+		}
+		notifiedMu.Lock()
+		notified = append(notified, cand.Address())
+		notifiedMu.Unlock()
+	}))
+
+	gen := agent.gatherGeneration
+	existingConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("203.0.113.88"), Port: 3478})
+	existingBase, err := NewCandidateRelay(&CandidateRelayConfig{
+		Network: udp, Component: ComponentRTP, Address: "203.0.113.88", Port: 3478,
+	})
+	require.NoError(t, err)
+	gateEntered := make(chan struct{})
+	gateRelease := make(chan struct{})
+	gatedExisting := &blockingEqualCandidate{
+		Candidate: existingBase,
+		matchAddr: "203.0.113.88",
+		entered:   gateEntered,
+		release:   gateRelease,
+	}
+	require.NoError(t, agent.addCandidate(t.Context(), gatedExisting, existingConn, &gen, false))
+
+	newConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
+	var allocCloses, controlCloses atomic.Int32
+	networkTypes := mustGatherConfig(t).networkTypes
+	batchDone := make(chan struct{})
+	go func() {
+		defer close(batchDone)
+		agent.addRelayCandidates(t.Context(), gen, networkTypes, relayEndpoint{
+			network: udp,
+			address: net.ParseIP("2001:db8::1"),
+			port:    3478,
+			relAddr: "198.51.100.77",
+			relPort: 50000,
+			conn:    newConn,
+			closeConn: func() {
+				allocCloses.Add(1)
+				_ = newConn.Close()
+			},
+			onClose: func() error {
+				controlCloses.Add(1)
+
+				return nil
+			},
+		})
+	}()
+
+	// Wait until alias 0 (2001:db8::1) took ownership and admission paused at the
+	// duplicate middle alias (203.0.113.88).
+	<-gateEntered
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- agent.GracefulClose()
+	}()
+
+	// Wait until CloseWithPreStop has aborted the admitted allocation's I/O.
+	<-newConn.closedCh
+
+	// Resume admission; alias 2 (203.0.113.89) must not be registered or notified.
+	close(gateRelease)
+	<-batchDone
+	require.NoError(t, <-closeDone)
+
+	require.Zero(t, allocCloses.Load())
+	require.Equal(t, int32(1), controlCloses.Load())
+	require.Equal(t, int32(1), newConn.closeCount.Load())
+
+	notifiedMu.Lock()
+	defer notifiedMu.Unlock()
+	require.Contains(t, notified, "2001:db8::1")
+	require.NotContains(t, notified, "203.0.113.89")
 }
 
 func TestResolveAddressRewriteRespectsInterface(t *testing.T) {

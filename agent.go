@@ -49,6 +49,7 @@ type Agent struct {
 
 	startedCandidatesMu sync.Mutex
 	startedCandidates   map[*candidateBase]struct{}
+	candidateIOAborted  bool
 
 	onConnectionStateChangeHdlr       atomic.Value // func(ConnectionState)
 	onSelectedCandidatePairChangeHdlr atomic.Value // func(Candidate, Candidate)
@@ -1337,9 +1338,7 @@ func (a *Agent) hasLocalCandidate(cand Candidate) bool {
 	return slices.ContainsFunc(set, func(existing Candidate) bool { return existing.Equal(cand) })
 }
 
-func (a *Agent) publishLocalCandidateOnLoop(cand Candidate, candidateConn net.PacketConn, generation uint64) {
-	a.setCandidateExtensions(cand, generation)
-	cand.start(a, candidateConn, a.startedCh)
+func (a *Agent) finishLocalCandidatePublicationOnLoop(cand Candidate) {
 	a.setUniqueCandidatePriority(cand)
 	a.localCandidates[cand.NetworkType()] = append(a.localCandidates[cand.NetworkType()], cand)
 
@@ -1356,10 +1355,17 @@ func (a *Agent) publishLocalCandidateOnLoop(cand Candidate, candidateConn net.Pa
 	}
 }
 
+func (a *Agent) publishLocalCandidateOnLoop(cand Candidate, candidateConn net.PacketConn, generation uint64) {
+	a.setCandidateExtensions(cand, generation)
+	cand.start(a, candidateConn, a.startedCh)
+	a.finishLocalCandidatePublicationOnLoop(cand)
+}
+
 // admitRelayCandidatesOnLoop admits all prepared aliases for a single relay
 // allocation in one loop task so a same-generation teardown cannot interleave
 // ownership transfer with later aliases. It attaches onClose to the first
-// admitted alias before publication and returns whether any alias took
+// admitted alias before publication, stops publishing if shutdown has already
+// begun pre-stop candidate I/O abort, and returns whether any alias took
 // ownership of the allocation.
 func (a *Agent) admitRelayCandidatesOnLoop(
 	candidates []*CandidateRelay,
@@ -1385,12 +1391,20 @@ func (a *Agent) admitRelayCandidatesOnLoop(
 			continue
 		}
 
-		if !admitted {
+		firstOwner := !admitted
+		if firstOwner {
 			cand.onClose = onClose
-			admitted = true
 		}
+		a.setCandidateExtensions(cand, generation)
+		if !cand.tryStart(a, candidateConn, a.startedCh) {
+			if firstOwner {
+				cand.onClose = nil
+			}
 
-		a.publishLocalCandidateOnLoop(cand, candidateConn, generation)
+			break
+		}
+		admitted = true
+		a.finishLocalCandidatePublicationOnLoop(cand)
 	}
 
 	return admitted
@@ -1602,6 +1616,21 @@ func (a *Agent) close(graceful bool) error {
 	return nil
 }
 
+func (a *Agent) tryRegisterStartedCandidate(c *candidateBase) bool {
+	a.startedCandidatesMu.Lock()
+	defer a.startedCandidatesMu.Unlock()
+
+	if a.candidateIOAborted || (a.loop != nil && a.loop.Err() != nil) {
+		return false
+	}
+	if a.startedCandidates == nil {
+		a.startedCandidates = make(map[*candidateBase]struct{})
+	}
+	a.startedCandidates[c] = struct{}{}
+
+	return true
+}
+
 func (a *Agent) registerStartedCandidate(c *candidateBase) {
 	a.startedCandidatesMu.Lock()
 	defer a.startedCandidatesMu.Unlock()
@@ -1621,6 +1650,7 @@ func (a *Agent) unregisterStartedCandidate(c *candidateBase) {
 
 func (a *Agent) abortStartedCandidateIO() {
 	a.startedCandidatesMu.Lock()
+	a.candidateIOAborted = true
 	candidates := make([]*candidateBase, 0, len(a.startedCandidates))
 	for c := range a.startedCandidates {
 		candidates = append(candidates, c)
