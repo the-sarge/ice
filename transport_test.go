@@ -925,7 +925,7 @@ func TestRemoteReplacementPreservesQueuedSelectionCallbacksFIFO(t *testing.T) {
 	var (
 		mu              sync.Mutex
 		observedRemotes []Candidate
-		secondDone      = make(chan struct{})
+		allDone         = make(chan struct{})
 	)
 
 	require.NoError(t, agent.OnSelectedCandidatePairChange(func(_ Candidate, remote Candidate) {
@@ -943,8 +943,8 @@ func TestRemoteReplacementPreservesQueuedSelectionCallbacksFIFO(t *testing.T) {
 		count := len(observedRemotes)
 		mu.Unlock()
 
-		if count == 2 {
-			close(secondDone)
+		if count == 3 {
+			close(allDone)
 		}
 	}))
 
@@ -957,6 +957,14 @@ func TestRemoteReplacementPreservesQueuedSelectionCallbacksFIFO(t *testing.T) {
 	require.NoError(t, err)
 	local.conn = &discardPacketConn{}
 
+	sentinel, err := NewCandidateHost(&CandidateHostConfig{
+		Network:   "udp",
+		Address:   "172.17.0.2",
+		Port:      998,
+		Component: ComponentRTP,
+	})
+	require.NoError(t, err)
+
 	prflx, err := NewCandidatePeerReflexive(&CandidatePeerReflexiveConfig{
 		Network:   "udp",
 		Address:   "172.17.0.3",
@@ -965,17 +973,27 @@ func TestRemoteReplacementPreservesQueuedSelectionCallbacksFIFO(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	var oldPair *CandidatePair
 	require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) {
 		agent.localCandidates[local.NetworkType()] = []Candidate{local}
+		require.True(t, agent.addRemoteCandidate(sentinel))
+		sentinelPair := agent.findPair(local, sentinel)
+		require.NotNil(t, sentinelPair)
+		sentinelPair.state = CandidatePairStateSucceeded
+		agent.setSelectedPair(sentinelPair)
+	}))
+
+	// Hold the notifier goroutine on the sentinel callback so oldPair remains
+	// queued when peer-reflexive remote replacement occurs.
+	<-firstStarted
+
+	var oldPair *CandidatePair
+	require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) {
 		require.True(t, agent.addRemoteCandidate(prflx))
 		oldPair = agent.findPair(local, prflx)
 		require.NotNil(t, oldPair)
 		oldPair.state = CandidatePairStateSucceeded
 		agent.setSelectedPair(oldPair)
 	}))
-
-	<-firstStarted
 
 	signaledHost, err := NewCandidateHost(&CandidateHostConfig{
 		Network:   "udp",
@@ -993,15 +1011,16 @@ func TestRemoteReplacementPreservesQueuedSelectionCallbacksFIFO(t *testing.T) {
 	}, time.Second, 5*time.Millisecond)
 
 	unblockFirst()
-	<-secondDone
+	<-allDone
 
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, observedRemotes, 2)
-	require.Equal(t, prflx, observedRemotes[0])
-	require.Equal(t, CandidateTypePeerReflexive, observedRemotes[0].Type())
-	require.Equal(t, signaledHost, observedRemotes[1])
-	require.Equal(t, CandidateTypeHost, observedRemotes[1].Type())
+	require.Len(t, observedRemotes, 3)
+	require.Equal(t, sentinel, observedRemotes[0])
+	require.Equal(t, prflx, observedRemotes[1])
+	require.Equal(t, CandidateTypePeerReflexive, observedRemotes[1].Type())
+	require.Equal(t, signaledHost, observedRemotes[2])
+	require.Equal(t, CandidateTypeHost, observedRemotes[2].Type())
 	require.Equal(t, prflx, oldPair.Remote)
 }
 
