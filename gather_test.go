@@ -3347,6 +3347,346 @@ func TestGatherUsesStartingUfragAcrossRestart(t *testing.T) {
 	require.Equal(t, startingUfrag, <-mux.ufrag)
 }
 
+type sequencedUDPMux struct {
+	passes       [][]net.Addr
+	gateFirst    bool
+	firstEntered chan struct{}
+	firstRelease chan struct{}
+	releaseOnce  sync.Once
+
+	mu                       sync.Mutex
+	invocations              int
+	events                   []string
+	firstDone                <-chan struct{}
+	firstDoneBeforeSecondUse bool
+}
+
+func newSequencedUDPMux(gateFirst bool, passes ...[]net.Addr) *sequencedUDPMux {
+	return &sequencedUDPMux{
+		passes:       passes,
+		gateFirst:    gateFirst,
+		firstEntered: make(chan struct{}),
+		firstRelease: make(chan struct{}),
+	}
+}
+
+func (m *sequencedUDPMux) setFirstDone(done <-chan struct{}) {
+	m.mu.Lock()
+	m.firstDone = done
+	m.mu.Unlock()
+}
+
+func (m *sequencedUDPMux) releaseFirst() {
+	m.releaseOnce.Do(func() { close(m.firstRelease) })
+}
+
+func (m *sequencedUDPMux) GetConn(_ string, addr net.Addr) (net.PacketConn, error) {
+	return newStubPacketConn(addr), nil
+}
+
+func (m *sequencedUDPMux) RemoveConnByUfrag(string) {}
+
+func (m *sequencedUDPMux) GetListenAddresses() []net.Addr {
+	m.mu.Lock()
+	pass := m.invocations
+	m.invocations++
+	if pass >= len(m.passes) {
+		m.mu.Unlock()
+
+		return nil
+	}
+	if pass == 1 && m.firstDone != nil {
+		select {
+		case <-m.firstDone:
+			m.firstDoneBeforeSecondUse = true
+		default:
+		}
+	}
+	m.events = append(m.events, fmt.Sprintf("pass%d-enter", pass+1))
+	addrs := slices.Clone(m.passes[pass])
+	gate := pass == 0 && m.gateFirst
+	m.mu.Unlock()
+
+	if gate {
+		close(m.firstEntered)
+		<-m.firstRelease
+	}
+
+	m.mu.Lock()
+	m.events = append(m.events, fmt.Sprintf("pass%d-release", pass+1))
+	m.mu.Unlock()
+
+	return addrs
+}
+
+func (m *sequencedUDPMux) Close() error { return nil }
+
+func (m *sequencedUDPMux) recordedEvents() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return slices.Clone(m.events)
+}
+
+func (m *sequencedUDPMux) sawFirstDoneBeforeSecondUse() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.firstDoneBeforeSecondUse
+}
+
+func captureGatherDone(t *testing.T, agent *Agent) <-chan struct{} {
+	t.Helper()
+
+	var done <-chan struct{}
+	require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) {
+		done = agent.gatherCandidateDone
+	}))
+	require.NotNil(t, done)
+
+	return done
+}
+
+func TestGatherSupersededPassSuppressesCompletion(t *testing.T) {
+	defer test.CheckRoutines(t)()
+	defer test.TimeOut(5 * time.Second).Stop()
+
+	const (
+		firstPort  = 4001
+		secondPort = 4002
+	)
+	ip := net.IPv4(10, 0, 0, 1)
+	mux := newSequencedUDPMux(
+		true,
+		[]net.Addr{&net.UDPAddr{IP: ip, Port: firstPort}},
+		[]net.Addr{&net.UDPAddr{IP: ip, Port: secondPort}},
+	)
+	gatherOpts := []GatherOption{
+		WithNetworkTypes([]NetworkType{NetworkTypeUDP4}),
+		WithCandidateTypes([]CandidateType{CandidateTypeHost}),
+	}
+	agent, err := NewAgent(
+		WithNet(newHostGatherNet(&net.UDPAddr{IP: ip})),
+		WithUDPMux(mux),
+		WithMulticastDNSMode(MulticastDNSModeDisabled),
+	)
+	require.NoError(t, err)
+	defer func() {
+		mux.releaseFirst()
+		require.NoError(t, agent.GracefulClose())
+	}()
+
+	var (
+		streamMu sync.Mutex
+		stream   []Candidate
+	)
+	require.NoError(t, agent.OnCandidate(func(cand Candidate) {
+		streamMu.Lock()
+		stream = append(stream, cand)
+		streamMu.Unlock()
+	}))
+
+	require.NoError(t, agent.Gather(gatherOpts...))
+	initialUfrag, initialPwd, err := agent.GetLocalUserCredentials()
+	require.NoError(t, err)
+	firstDone := captureGatherDone(t, agent)
+	<-mux.firstEntered
+
+	select {
+	case <-firstDone:
+		t.Fatal("first gather worker exited before mux release")
+	default:
+	}
+
+	mux.setFirstDone(firstDone)
+	require.NoError(t, agent.Gather(append(slices.Clone(gatherOpts), WithLocalCredentials(initialUfrag, initialPwd))...))
+	secondDone := captureGatherDone(t, agent)
+	require.Equal(t, []string{"pass1-enter"}, mux.recordedEvents())
+
+	mux.releaseFirst()
+	<-firstDone
+	<-secondDone
+
+	finalUfrag, finalPwd, err := agent.GetLocalUserCredentials()
+	require.NoError(t, err)
+	state, err := agent.GetGatheringState()
+	require.NoError(t, err)
+	savedCandidates, err := agent.GetLocalCandidates()
+	require.NoError(t, err)
+
+	require.NoError(t, agent.GracefulClose())
+
+	require.True(t, mux.sawFirstDoneBeforeSecondUse(), "expected first gather worker to exit before second pass used mux")
+	require.Equal(t, []string{"pass1-enter", "pass1-release", "pass2-enter", "pass2-release"}, mux.recordedEvents())
+	require.Equal(t, initialUfrag, finalUfrag)
+	require.Equal(t, initialPwd, finalPwd)
+	require.Equal(t, GatheringStateComplete, state)
+
+	savedPorts := make([]int, 0, len(savedCandidates))
+	for _, cand := range savedCandidates {
+		savedPorts = append(savedPorts, cand.Port())
+	}
+	require.Equal(t, []int{secondPort}, savedPorts)
+
+	streamMu.Lock()
+	received := slices.Clone(stream)
+	streamMu.Unlock()
+
+	var (
+		streamPorts []int
+		nilCount    int
+	)
+	for _, cand := range received {
+		if cand == nil {
+			nilCount++
+		} else {
+			streamPorts = append(streamPorts, cand.Port())
+		}
+	}
+	require.Equal(t, 1, nilCount)
+	require.Equal(t, []int{secondPort}, streamPorts)
+	require.Len(t, received, 2)
+	require.NotNil(t, received[0])
+	require.Equal(t, secondPort, received[0].Port())
+	require.Nil(t, received[1])
+}
+
+func TestGatherQueuedCompletionDeliversFIFOAfterNextGather(t *testing.T) {
+	defer test.CheckRoutines(t)()
+	defer test.TimeOut(5 * time.Second).Stop()
+
+	const (
+		firstPort  = 5001
+		secondPort = 5002
+	)
+	ip := net.IPv4(10, 0, 0, 1)
+	// gateIP is absent from hostGatherNet and appears only as a trailing first-pass mux
+	// address, so WithIPFilter gates the first-pass producer after it queues the first
+	// host candidate and before completeGathering can enqueue its nil completion.
+	gateIP := net.IPv4(10, 0, 0, 2)
+	mux := newSequencedUDPMux(
+		false,
+		[]net.Addr{
+			&net.UDPAddr{IP: ip, Port: firstPort},
+			&net.UDPAddr{IP: gateIP, Port: firstPort},
+		},
+		[]net.Addr{&net.UDPAddr{IP: ip, Port: secondPort}},
+	)
+	gatherOpts := []GatherOption{
+		WithNetworkTypes([]NetworkType{NetworkTypeUDP4}),
+		WithCandidateTypes([]CandidateType{CandidateTypeHost}),
+	}
+
+	firstCallbackStarted := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	abortGate := make(chan struct{})
+	var (
+		releaseOnce   sync.Once
+		abortGateOnce sync.Once
+	)
+	release := func() { releaseOnce.Do(func() { close(releaseHandler) }) }
+	abort := func() { abortGateOnce.Do(func() { close(abortGate) }) }
+
+	var (
+		mu        sync.Mutex
+		stream    []Candidate
+		timeline  []string
+		heldFirst bool
+	)
+	recordEvent := func(event string) {
+		mu.Lock()
+		timeline = append(timeline, event)
+		mu.Unlock()
+	}
+
+	agent, err := NewAgent(
+		WithNet(newHostGatherNet(&net.UDPAddr{IP: ip})),
+		WithUDPMux(mux),
+		WithMulticastDNSMode(MulticastDNSModeDisabled),
+		WithIPFilter(func(info IPFilterInfo) bool {
+			if info.IP.Equal(gateIP) {
+				select {
+				case <-firstCallbackStarted:
+					recordEvent("producer:pass1-after-callback-hold")
+				case <-abortGate:
+				}
+
+				return false
+			}
+
+			return true
+		}),
+	)
+	require.NoError(t, err)
+	defer func() {
+		abort()
+		release()
+		require.NoError(t, agent.GracefulClose())
+	}()
+
+	require.NoError(t, agent.OnCandidate(func(cand Candidate) {
+		mu.Lock()
+		stream = append(stream, cand)
+		hold := false
+		if cand == nil {
+			timeline = append(timeline, "deliver:nil")
+		} else {
+			timeline = append(timeline, fmt.Sprintf("deliver:cand:%d", cand.Port()))
+			if !heldFirst {
+				heldFirst = true
+				hold = true
+			}
+		}
+		mu.Unlock()
+
+		if hold {
+			close(firstCallbackStarted)
+			<-releaseHandler
+		}
+	}))
+
+	require.NoError(t, agent.Gather(gatherOpts...))
+	firstDone := captureGatherDone(t, agent)
+	<-firstCallbackStarted
+	<-firstDone
+	recordEvent("producer:pass1-complete")
+
+	require.NoError(t, agent.Gather(gatherOpts...))
+	recordEvent("call:pass2-returned")
+	secondDone := captureGatherDone(t, agent)
+	<-secondDone
+	recordEvent("producer:pass2-complete")
+
+	recordEvent("handler:release")
+	release()
+	require.NoError(t, agent.GracefulClose())
+
+	mu.Lock()
+	received := slices.Clone(stream)
+	gotTimeline := slices.Clone(timeline)
+	mu.Unlock()
+
+	require.Len(t, received, 4)
+	require.NotNil(t, received[0])
+	require.Equal(t, firstPort, received[0].Port())
+	require.Nil(t, received[1])
+	require.NotNil(t, received[2])
+	require.Equal(t, secondPort, received[2].Port())
+	require.Nil(t, received[3])
+
+	require.Equal(t, []string{
+		fmt.Sprintf("deliver:cand:%d", firstPort),
+		"producer:pass1-after-callback-hold",
+		"producer:pass1-complete",
+		"call:pass2-returned",
+		"producer:pass2-complete",
+		"handler:release",
+		"deliver:nil",
+		fmt.Sprintf("deliver:cand:%d", secondPort),
+		"deliver:nil",
+	}, gotTimeline)
+}
+
 type invalidAddrUDPMux struct {
 	conn *stubPacketConn
 }

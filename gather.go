@@ -308,11 +308,17 @@ func closeConnAndLog(c io.Closer, log logging.LeveledLogger, msg string, args ..
 
 // Gather asynchronously gathers candidates, restarting ICE only when the local credentials change.
 // Call OnCandidate before Gather. Local credentials are available when Gather returns.
-// Calling Gather again cancels the previous gather. If the
-// credentials are unchanged, existing candidates and connectivity are preserved.
-// The first pass sets local credentials, Later credential changes clear candidates and
-// remote credentials and restart connectivity checks.
-// Each pass signals completion with a nil candidate. Call Gather again to gather more candidates.
+// A successful Gather call cancels any unfinished previous pass; the replacement pass waits for
+// the previous workers to exit before running. If the credentials are unchanged, existing
+// candidates and connectivity are preserved. The first pass sets local credentials; later
+// credential changes clear candidates and remote credentials and restart connectivity checks.
+//
+// A pass that reaches completion queues a nil candidate to OnCandidate. Superseding an unfinished
+// pass with a successful Gather call suppresses its nil completion notification. Already queued
+// candidates and nil completion notifications are delivered in FIFO order and may arrive after a
+// later Gather call returns; nil completion notifications do not identify which Gather call
+// produced them.
+// Call Gather again to gather more candidates.
 func (a *Agent) Gather(opts ...GatherOption) error {
 	config, err := newGatherConfig(opts...)
 	if err != nil {
