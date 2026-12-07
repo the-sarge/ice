@@ -125,3 +125,103 @@ func TestCandidatePairPacketTimestamps(t *testing.T) {
 	require.WithinDuration(t, now, pair.LastPacketSentAt(), 10*time.Millisecond)
 	require.WithinDuration(t, now, pair.LastPacketReceivedAt(), 10*time.Millisecond)
 }
+
+func TestCandidatePairTrafficZeroAndFreshIsolation(t *testing.T) {
+	var zeroA, zeroB CandidatePair
+
+	require.Zero(t, zeroA.PacketsSent())
+	require.Zero(t, zeroA.PacketsReceived())
+	require.Zero(t, zeroA.BytesSent())
+	require.Zero(t, zeroA.BytesReceived())
+	require.True(t, zeroA.LastPacketSentAt().IsZero())
+	require.True(t, zeroA.LastPacketReceivedAt().IsZero())
+
+	// Nonpositive updates remain no-ops on zero values.
+	zeroA.UpdatePacketSent(0)
+	zeroA.UpdatePacketSent(-5)
+	zeroA.UpdatePacketReceived(0)
+	zeroA.UpdatePacketReceived(-3)
+	require.Zero(t, zeroA.PacketsSent())
+	require.Zero(t, zeroA.PacketsReceived())
+	require.Zero(t, zeroA.BytesSent())
+	require.Zero(t, zeroA.BytesReceived())
+	require.True(t, zeroA.LastPacketSentAt().IsZero())
+	require.True(t, zeroA.LastPacketReceivedAt().IsZero())
+
+	zeroA.UpdatePacketSent(4)
+	zeroA.UpdatePacketReceived(9)
+	require.Equal(t, uint64(1), zeroA.PacketsSent())
+	require.Equal(t, uint64(4), zeroA.BytesSent())
+	require.Equal(t, uint64(1), zeroA.PacketsReceived())
+	require.Equal(t, uint64(9), zeroA.BytesReceived())
+	require.False(t, zeroA.LastPacketSentAt().IsZero())
+	require.False(t, zeroA.LastPacketReceivedAt().IsZero())
+
+	// Distinct zero-value pairs stay independent.
+	require.Zero(t, zeroB.PacketsSent())
+	require.Zero(t, zeroB.PacketsReceived())
+	require.Zero(t, zeroB.BytesSent())
+	require.Zero(t, zeroB.BytesReceived())
+	require.True(t, zeroB.LastPacketSentAt().IsZero())
+	require.True(t, zeroB.LastPacketReceivedAt().IsZero())
+
+	// Distinct fresh live pairs start independent traffic histories.
+	freshA := newCandidatePair(hostCandidate(), hostCandidate(), true)
+	freshB := newCandidatePair(hostCandidate(), hostCandidate(), true)
+	freshA.UpdatePacketSent(12)
+	freshA.UpdatePacketReceived(15)
+	freshB.UpdatePacketSent(0)
+	freshB.UpdatePacketReceived(-1)
+
+	require.Equal(t, uint64(1), freshA.PacketsSent())
+	require.Equal(t, uint64(12), freshA.BytesSent())
+	require.Equal(t, uint64(1), freshA.PacketsReceived())
+	require.Equal(t, uint64(15), freshA.BytesReceived())
+
+	require.Zero(t, freshB.PacketsSent())
+	require.Zero(t, freshB.BytesSent())
+	require.Zero(t, freshB.PacketsReceived())
+	require.Zero(t, freshB.BytesReceived())
+	require.True(t, freshB.LastPacketSentAt().IsZero())
+	require.True(t, freshB.LastPacketReceivedAt().IsZero())
+}
+
+func TestCandidatePairTrafficRetainsNewestTimestampAcrossReplacement(t *testing.T) {
+	oldPair := newCandidatePair(hostCandidate(), prflxCandidate(), true)
+	newPair := replacePairRemote(oldPair, hostCandidate())
+
+	base := time.Now()
+	older := getMonoNanos(base.Add(time.Second))
+	newer := getMonoNanos(base.Add(2 * time.Second))
+	newest := getMonoNanos(base.Add(3 * time.Second))
+
+	// Send direction: newer update commits on published view before delayed older update on old view.
+	newPair.trafficStats().recordPacketSentAt(5, newer)
+	oldPair.trafficStats().recordPacketSentAt(3, older)
+	require.Equal(t, uint64(2), newPair.PacketsSent())
+	require.Equal(t, uint64(8), newPair.BytesSent())
+	require.True(t, newPair.LastPacketSentAt().Equal(getMonoTime(newer)))
+	require.True(t, oldPair.LastPacketSentAt().Equal(getMonoTime(newer)))
+
+	// A strictly newer sample still advances the timestamp; nonpositive writes stay no-ops.
+	oldPair.trafficStats().recordPacketSentAt(2, newest)
+	newPair.trafficStats().recordPacketSentAt(0, newest+int64(time.Second))
+	require.Equal(t, uint64(3), newPair.PacketsSent())
+	require.Equal(t, uint64(10), newPair.BytesSent())
+	require.True(t, newPair.LastPacketSentAt().Equal(getMonoTime(newest)))
+
+	// Receive direction: newer update commits on published view before delayed older update on old view.
+	newPair.trafficStats().recordPacketReceivedAt(7, newer)
+	oldPair.trafficStats().recordPacketReceivedAt(4, older)
+	require.Equal(t, uint64(2), newPair.PacketsReceived())
+	require.Equal(t, uint64(11), newPair.BytesReceived())
+	require.True(t, newPair.LastPacketReceivedAt().Equal(getMonoTime(newer)))
+	require.True(t, oldPair.LastPacketReceivedAt().Equal(getMonoTime(newer)))
+
+	// A strictly newer sample still advances the timestamp; nonpositive reads stay no-ops.
+	oldPair.trafficStats().recordPacketReceivedAt(6, newest)
+	newPair.trafficStats().recordPacketReceivedAt(-1, newest+int64(time.Second))
+	require.Equal(t, uint64(3), newPair.PacketsReceived())
+	require.Equal(t, uint64(17), newPair.BytesReceived())
+	require.True(t, newPair.LastPacketReceivedAt().Equal(getMonoTime(newest)))
+}

@@ -11,12 +11,78 @@ import (
 	"github.com/pion/stun/v5"
 )
 
+type candidatePairTraffic struct {
+	packetsSent          atomic.Uint64
+	packetsReceived      atomic.Uint64
+	bytesSent            atomic.Uint64
+	bytesReceived        atomic.Uint64
+	lastPacketSentAt     atomic.Int64 // monotonic nanos since timeRef, see getMonoNanos
+	lastPacketReceivedAt atomic.Int64 // monotonic nanos since timeRef, see getMonoNanos
+}
+
+func storeMaxMonoNanos(dst *atomic.Int64, nanos int64) {
+	for {
+		cur := dst.Load()
+		if cur != 0 && cur >= nanos {
+			return
+		}
+		if dst.CompareAndSwap(cur, nanos) {
+			return
+		}
+	}
+}
+
+func (t *candidatePairTraffic) recordPacketSent(n int) {
+	if n <= 0 {
+		return
+	}
+
+	t.recordPacketSentAt(n, getMonoNanos(time.Now()))
+}
+
+func (t *candidatePairTraffic) recordPacketSentAt(n int, nanos int64) {
+	if n <= 0 {
+		return
+	}
+
+	t.packetsSent.Add(1)
+	t.bytesSent.Add(uint64(n)) // #nosec G115 -- n > 0 validated above
+	storeMaxMonoNanos(&t.lastPacketSentAt, nanos)
+}
+
+func (t *candidatePairTraffic) recordPacketReceived(n int) {
+	if n <= 0 {
+		return
+	}
+
+	t.recordPacketReceivedAt(n, getMonoNanos(time.Now()))
+}
+
+func (t *candidatePairTraffic) recordPacketReceivedAt(n int, nanos int64) {
+	if n <= 0 {
+		return
+	}
+
+	t.packetsReceived.Add(1)
+	t.bytesReceived.Add(uint64(n)) // #nosec G115 -- n > 0 validated above
+	storeMaxMonoNanos(&t.lastPacketReceivedAt, nanos)
+}
+
 func newCandidatePair(local, remote Candidate, controlling bool) *CandidatePair {
+	return newCandidatePairWithTraffic(local, remote, controlling, &candidatePairTraffic{})
+}
+
+func newCandidatePairWithTraffic(
+	local, remote Candidate,
+	controlling bool,
+	traffic *candidatePairTraffic,
+) *CandidatePair {
 	return &CandidatePair{
 		iceRoleControlling: controlling,
 		Remote:             remote,
 		Local:              local,
 		state:              CandidatePairStateWaiting,
+		traffic:            traffic,
 	}
 }
 
@@ -37,12 +103,7 @@ type CandidatePair struct {
 	currentRoundTripTime int64 // in ns
 	totalRoundTripTime   int64 // in ns
 
-	packetsSent          uint64
-	packetsReceived      uint64
-	bytesSent            uint64
-	bytesReceived        uint64
-	lastPacketSentAt     atomic.Int64 // monotonic nanos since timeRef, see getMonoNanos
-	lastPacketReceivedAt atomic.Int64 // monotonic nanos since timeRef, see getMonoNanos
+	inlineTraffic candidatePairTraffic
 
 	requestsReceived  uint64
 	requestsSent      uint64
@@ -56,7 +117,8 @@ type CandidatePair struct {
 	firstRequestReceivedAt  atomic.Value // time.Time
 	lastRequestReceivedAt   atomic.Value // time.Time
 
-	// Keep consent state after the stats to preserve 64-bit atomic alignment on 386.
+	// Keep pointer and consent state after the stats to preserve 64-bit atomic alignment on 386.
+	traffic          *candidatePairTraffic
 	consentRevoked   bool
 	consentStartedAt time.Time
 }
@@ -195,29 +257,37 @@ func (p *CandidatePair) ResponsesSent() uint64 {
 	return atomic.LoadUint64(&p.responsesSent)
 }
 
+func (p *CandidatePair) trafficStats() *candidatePairTraffic {
+	if p.traffic != nil {
+		return p.traffic
+	}
+
+	return &p.inlineTraffic
+}
+
 // PacketsSent returns total application (non-STUN) packets sent on this pair.
 func (p *CandidatePair) PacketsSent() uint64 {
-	return atomic.LoadUint64(&p.packetsSent)
+	return p.trafficStats().packetsSent.Load()
 }
 
 // PacketsReceived returns total application (non-STUN) packets received on this pair.
 func (p *CandidatePair) PacketsReceived() uint64 {
-	return atomic.LoadUint64(&p.packetsReceived)
+	return p.trafficStats().packetsReceived.Load()
 }
 
 // BytesSent returns total application bytes sent on this pair.
 func (p *CandidatePair) BytesSent() uint64 {
-	return atomic.LoadUint64(&p.bytesSent)
+	return p.trafficStats().bytesSent.Load()
 }
 
 // BytesReceived returns total application bytes received on this pair.
 func (p *CandidatePair) BytesReceived() uint64 {
-	return atomic.LoadUint64(&p.bytesReceived)
+	return p.trafficStats().bytesReceived.Load()
 }
 
 // LastPacketSentAt returns the timestamp of the last application packet sent.
 func (p *CandidatePair) LastPacketSentAt() time.Time {
-	if nanos := p.lastPacketSentAt.Load(); nanos != 0 {
+	if nanos := p.trafficStats().lastPacketSentAt.Load(); nanos != 0 {
 		return getMonoTime(nanos)
 	}
 
@@ -226,7 +296,7 @@ func (p *CandidatePair) LastPacketSentAt() time.Time {
 
 // LastPacketReceivedAt returns the timestamp of the last application packet received.
 func (p *CandidatePair) LastPacketReceivedAt() time.Time {
-	if nanos := p.lastPacketReceivedAt.Load(); nanos != 0 {
+	if nanos := p.trafficStats().lastPacketReceivedAt.Load(); nanos != 0 {
 		return getMonoTime(nanos)
 	}
 
@@ -235,24 +305,12 @@ func (p *CandidatePair) LastPacketReceivedAt() time.Time {
 
 // UpdatePacketSent increments packet/byte counters and updates timestamp for a sent application packet.
 func (p *CandidatePair) UpdatePacketSent(n int) {
-	if n <= 0 {
-		return
-	}
-
-	atomic.AddUint64(&p.packetsSent, 1)
-	atomic.AddUint64(&p.bytesSent, uint64(n)) // #nosec G115 -- n > 0 validated above
-	p.lastPacketSentAt.Store(getMonoNanos(time.Now()))
+	p.trafficStats().recordPacketSent(n)
 }
 
 // UpdatePacketReceived increments packet/byte counters and updates timestamp for a received application packet.
 func (p *CandidatePair) UpdatePacketReceived(n int) {
-	if n <= 0 {
-		return
-	}
-
-	atomic.AddUint64(&p.packetsReceived, 1)
-	atomic.AddUint64(&p.bytesReceived, uint64(n)) // #nosec G115 -- n > 0 validated above
-	p.lastPacketReceivedAt.Store(getMonoNanos(time.Now()))
+	p.trafficStats().recordPacketReceived(n)
 }
 
 // FirstRequestSentAt returns the timestamp of the first connectivity check sent.

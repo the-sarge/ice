@@ -1100,7 +1100,7 @@ func copyCandidateActivity(dst, src Candidate) {
 }
 
 func replacePairRemote(pair *CandidatePair, remote Candidate) *CandidatePair {
-	replacement := newCandidatePair(pair.Local, remote, pair.iceRoleControlling)
+	replacement := newCandidatePairWithTraffic(pair.Local, remote, pair.iceRoleControlling, pair.trafficStats())
 	replacement.id = pair.id
 	replacement.bindingRequestCount = pair.bindingRequestCount
 	replacement.state = pair.state
@@ -1111,17 +1111,11 @@ func replacePairRemote(pair *CandidatePair, remote Candidate) *CandidatePair {
 
 	atomic.StoreInt64(&replacement.currentRoundTripTime, atomic.LoadInt64(&pair.currentRoundTripTime))
 	atomic.StoreInt64(&replacement.totalRoundTripTime, atomic.LoadInt64(&pair.totalRoundTripTime))
-	atomic.StoreUint64(&replacement.packetsSent, atomic.LoadUint64(&pair.packetsSent))
-	atomic.StoreUint64(&replacement.packetsReceived, atomic.LoadUint64(&pair.packetsReceived))
-	atomic.StoreUint64(&replacement.bytesSent, atomic.LoadUint64(&pair.bytesSent))
-	atomic.StoreUint64(&replacement.bytesReceived, atomic.LoadUint64(&pair.bytesReceived))
 	atomic.StoreUint64(&replacement.requestsReceived, atomic.LoadUint64(&pair.requestsReceived))
 	atomic.StoreUint64(&replacement.requestsSent, atomic.LoadUint64(&pair.requestsSent))
 	atomic.StoreUint64(&replacement.responsesReceived, atomic.LoadUint64(&pair.responsesReceived))
 	atomic.StoreUint64(&replacement.responsesSent, atomic.LoadUint64(&pair.responsesSent))
 
-	replacement.lastPacketSentAt.Store(pair.lastPacketSentAt.Load())
-	replacement.lastPacketReceivedAt.Store(pair.lastPacketReceivedAt.Load())
 	copyAtomicValue(&replacement.firstRequestSentAt, &pair.firstRequestSentAt)
 	copyAtomicValue(&replacement.lastRequestSentAt, &pair.lastRequestSentAt)
 	copyAtomicValue(&replacement.firstResponseReceivedAt, &pair.firstResponseReceivedAt)
