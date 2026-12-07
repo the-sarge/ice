@@ -1331,6 +1331,71 @@ func (a *Agent) cleanupCandidate(cand Candidate, candidateConn net.PacketConn, r
 	}
 }
 
+func (a *Agent) hasLocalCandidate(cand Candidate) bool {
+	set := a.localCandidates[cand.NetworkType()]
+
+	return slices.ContainsFunc(set, func(existing Candidate) bool { return existing.Equal(cand) })
+}
+
+func (a *Agent) publishLocalCandidateOnLoop(cand Candidate, candidateConn net.PacketConn, generation uint64) {
+	a.setCandidateExtensions(cand, generation)
+	cand.start(a, candidateConn, a.startedCh)
+	a.setUniqueCandidatePriority(cand)
+	a.localCandidates[cand.NetworkType()] = append(a.localCandidates[cand.NetworkType()], cand)
+
+	for _, remote := range a.remoteCandidates[cand.NetworkType()] {
+		if canPair(cand, remote) {
+			a.addPair(cand, remote)
+		}
+	}
+
+	a.requestConnectivityCheck()
+
+	if !cand.filterForLocationTracking() {
+		a.candidateNotifier.Enqueue(cand)
+	}
+}
+
+// admitRelayCandidatesOnLoop admits all prepared aliases for a single relay
+// allocation in one loop task so a same-generation teardown cannot interleave
+// ownership transfer with later aliases. It attaches onClose to the first
+// admitted alias before publication and returns whether any alias took
+// ownership of the allocation.
+func (a *Agent) admitRelayCandidatesOnLoop(
+	candidates []*CandidateRelay,
+	candidateConn net.PacketConn,
+	generation uint64,
+	onClose func() error,
+) bool {
+	if a.gatherGeneration != generation {
+		a.log.Debugf(
+			"Ignoring candidate from different gather generation (a: %d c: %d)",
+			a.gatherGeneration,
+			generation,
+		)
+
+		return false
+	}
+
+	admitted := false
+	for _, cand := range candidates {
+		if a.hasLocalCandidate(cand) {
+			a.log.Debugf("Ignore duplicate candidate: %s", cand)
+
+			continue
+		}
+
+		if !admitted {
+			cand.onClose = onClose
+			admitted = true
+		}
+
+		a.publishLocalCandidateOnLoop(cand, candidateConn, generation)
+	}
+
+	return admitted
+}
+
 // addCandidateOnLoop registers a local candidate and pairs it with remotes the
 // candidate can write to. Callers already holding the event loop use it instead
 // of addCandidate, whose loop.Run would block on the task they are running in.
@@ -1351,8 +1416,7 @@ func (a *Agent) addCandidateOnLoop(
 		return nil
 	}
 
-	set := a.localCandidates[cand.NetworkType()]
-	if slices.ContainsFunc(set, func(existing Candidate) bool { return existing.Equal(cand) }) {
+	if a.hasLocalCandidate(cand) {
 		if errorOnDuplicate {
 			return errDuplicateCandidate
 		}
@@ -1363,22 +1427,7 @@ func (a *Agent) addCandidateOnLoop(
 		return nil
 	}
 
-	a.setCandidateExtensions(cand, generation)
-	cand.start(a, candidateConn, a.startedCh)
-	a.setUniqueCandidatePriority(cand)
-	a.localCandidates[cand.NetworkType()] = append(set, cand)
-
-	for _, remote := range a.remoteCandidates[cand.NetworkType()] {
-		if canPair(cand, remote) {
-			a.addPair(cand, remote)
-		}
-	}
-
-	a.requestConnectivityCheck()
-
-	if !cand.filterForLocationTracking() {
-		a.candidateNotifier.Enqueue(cand)
-	}
+	a.publishLocalCandidateOnLoop(cand, candidateConn, generation)
 
 	return nil
 }

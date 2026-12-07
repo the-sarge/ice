@@ -1519,9 +1519,7 @@ func findIfaceForIP(ifaces []ifaceAddr, ip net.IP) string {
 	return ""
 }
 
-func (a *Agent) createRelayCandidate(
-	ctx context.Context, ep relayEndpoint, ip string, generation uint64, onClose func() error,
-) error {
+func (a *Agent) prepareRelayCandidate(ep relayEndpoint, ip string) (*CandidateRelay, error) {
 	relayConfig := CandidateRelayConfig{
 		Network:   ep.network,
 		Component: ComponentRTP,
@@ -1532,27 +1530,17 @@ func (a *Agent) createRelayCandidate(
 			{Key: "rport", Value: strconv.Itoa(ep.relPort)},
 		},
 		RelayProtocol: ep.protocol,
-		OnClose:       onClose,
 	}
 	candidate, err := NewCandidateRelay(&relayConfig)
 	if err != nil {
 		a.log.Warnf("failed to create relay candidate: %s %d: %v", ip, ep.port, err)
 
-		return err
+		return nil, err
 	}
 	candidate.address = ip
 	a.rewriteCandidatePort(&candidate.candidateBase, ep.relAddr, ep.iface)
 
-	if err := a.addCandidate(ctx, candidate, ep.conn, &generation, false); err != nil {
-		if closeErr := candidate.close(); closeErr != nil {
-			a.log.Warnf("Failed to close candidate: %v", closeErr)
-		}
-		a.log.Warnf("Failed to append to localCandidates and run onCandidateHdlr: %v", err)
-
-		return err
-	}
-
-	return nil
+	return candidate, nil
 }
 
 func (a *Agent) addRelayCandidates(ctx context.Context, generation uint64, networkTypes []NetworkType, ep relayEndpoint) {
@@ -1584,17 +1572,12 @@ func (a *Agent) addRelayCandidates(ctx context.Context, generation uint64, netwo
 		return
 	}
 
+	candidates := make([]*CandidateRelay, 0, len(addresses))
 	for idx, ip := range addresses {
-		onClose := ep.onClose
-		if idx > 0 {
-			onClose = nil
-		}
-
-		if err := a.createRelayCandidate(ctx, ep, ip, generation, onClose); err != nil {
+		candidate, err := a.prepareRelayCandidate(ep, ip)
+		if err != nil {
 			if idx == 0 {
-				if ep.closeConn != nil {
-					ep.closeConn()
-				}
+				a.closeRelayEndpoint(ep)
 
 				return
 			}
@@ -1603,12 +1586,42 @@ func (a *Agent) addRelayCandidates(ctx context.Context, generation uint64, netwo
 
 			continue
 		}
+		candidates = append(candidates, candidate)
+	}
+
+	if err := ctx.Err(); err != nil {
+		a.log.Warnf("Failed to append to localCandidates and run onCandidateHdlr: %v", err)
+		a.closeRelayEndpoint(ep)
+
+		return
+	}
+
+	admitted := false
+	var runErr error
+	err := a.loop.Run(ctx, func(context.Context) {
+		if runErr = ctx.Err(); runErr != nil {
+			return
+		}
+		admitted = a.admitRelayCandidatesOnLoop(candidates, ep.conn, generation, ep.onClose)
+	})
+	if err != nil {
+		runErr = err
+	}
+	if runErr != nil {
+		a.log.Warnf("Failed to append to localCandidates and run onCandidateHdlr: %v", runErr)
+	}
+	if !admitted {
+		a.closeRelayEndpoint(ep)
 	}
 }
 
 func (a *Agent) closeRelayEndpoint(ep relayEndpoint) {
 	if ep.closeConn != nil {
 		ep.closeConn()
+	} else if ep.conn != nil {
+		if err := ep.conn.Close(); err != nil {
+			a.log.Warnf("Failed to close relay connection: %v", err)
+		}
 	}
 	if ep.onClose != nil {
 		if err := ep.onClose(); err != nil {

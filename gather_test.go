@@ -1958,6 +1958,598 @@ func TestAddRelayCandidatesWithRewrite(t *testing.T) {
 	}
 }
 
+func TestAddRelayCandidatesWithRewriteDuplicateFirstKeepsLaterAliasWritable(t *testing.T) {
+	defer test.CheckRoutines(t)()
+
+	appendRule := AddressRewriteRule{
+		External:        []string{"203.0.113.77"},
+		Local:           "198.51.100.77",
+		AsCandidateType: CandidateTypeRelay,
+		Mode:            AddressRewriteAppend,
+	}
+	agent, err := NewAgent(
+		WithNet(newHostGatherNet(nil)),
+		WithMulticastDNSMode(MulticastDNSModeDisabled),
+		WithAddressRewriteRules(appendRule),
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, agent.Close()) }()
+	require.NoError(t, agent.OnCandidate(func(Candidate) {}))
+
+	originalConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
+	var originalControlCloses atomic.Int32
+	originalCand, err := NewCandidateRelay(&CandidateRelayConfig{
+		Network:   udp,
+		Component: ComponentRTP,
+		Address:   "2001:db8::1",
+		Port:      3478,
+		OnClose: func() error {
+			originalControlCloses.Add(1)
+
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	gen := agent.gatherGeneration
+	require.NoError(t, agent.addCandidate(t.Context(), originalCand, originalConn, &gen, false))
+
+	newConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
+	var newAllocCloses, newControlCloses atomic.Int32
+	agent.addRelayCandidates(t.Context(), gen, mustGatherConfig(t).networkTypes, relayEndpoint{
+		network: udp,
+		address: net.ParseIP("2001:db8::1"),
+		port:    3478,
+		relAddr: "198.51.100.77",
+		relPort: 50000,
+		conn:    newConn,
+		closeConn: func() {
+			newAllocCloses.Add(1)
+			_ = newConn.Close()
+		},
+		onClose: func() error {
+			newControlCloses.Add(1)
+
+			return nil
+		},
+	})
+
+	candidates, err := agent.GetLocalCandidates()
+	require.NoError(t, err)
+	byAddr := make(map[string]Candidate, len(candidates))
+	for _, cand := range candidates {
+		byAddr[cand.Address()] = cand
+	}
+	require.Len(t, byAddr, 2)
+	require.Contains(t, byAddr, "2001:db8::1")
+	require.Contains(t, byAddr, "203.0.113.77")
+
+	require.Zero(t, originalControlCloses.Load())
+	require.Zero(t, originalConn.closeCount.Load())
+	require.Zero(t, newAllocCloses.Load())
+	require.Zero(t, newConn.closeCount.Load())
+	require.Zero(t, newControlCloses.Load())
+
+	remoteV6, err := NewCandidateHost(&CandidateHostConfig{
+		Network: udp, Address: "2001:db8::99", Port: 9000, Component: ComponentRTP,
+	})
+	require.NoError(t, err)
+	remoteV4, err := NewCandidateHost(&CandidateHostConfig{
+		Network: udp, Address: "198.51.100.99", Port: 9001, Component: ComponentRTP,
+	})
+	require.NoError(t, err)
+
+	n, err := byAddr["2001:db8::1"].writeTo([]byte("ping-orig"), remoteV6)
+	require.NoError(t, err)
+	require.Equal(t, len("ping-orig"), n)
+	require.Equal(t, int32(1), originalConn.writeCount.Load())
+
+	n, err = byAddr["203.0.113.77"].writeTo([]byte("ping-alias"), remoteV4)
+	require.NoError(t, err)
+	require.Equal(t, len("ping-alias"), n)
+	require.Equal(t, int32(1), newConn.writeCount.Load())
+
+	require.NoError(t, agent.Close())
+	require.Equal(t, int32(1), originalControlCloses.Load())
+	require.Equal(t, int32(1), newControlCloses.Load())
+	require.Zero(t, newAllocCloses.Load())
+	require.True(t, originalConn.closed.Load())
+	require.True(t, newConn.closed.Load())
+}
+
+func TestAddRelayCandidatesWithRewriteNoAliasAdmitted(t *testing.T) {
+	t.Run("all aliases duplicate live candidates", func(t *testing.T) {
+		defer test.CheckRoutines(t)()
+
+		appendRule := AddressRewriteRule{
+			External:        []string{"203.0.113.77"},
+			Local:           "198.51.100.77",
+			AsCandidateType: CandidateTypeRelay,
+			Mode:            AddressRewriteAppend,
+		}
+		agent, err := NewAgent(
+			WithNet(newHostGatherNet(nil)),
+			WithMulticastDNSMode(MulticastDNSModeDisabled),
+			WithAddressRewriteRules(appendRule),
+		)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, agent.Close()) }()
+		require.NoError(t, agent.OnCandidate(func(Candidate) {}))
+
+		gen := agent.gatherGeneration
+		origConn1 := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
+		origConn2 := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("203.0.113.77"), Port: 3478})
+		var origControl1, origControl2 atomic.Int32
+		origCand1, err := NewCandidateRelay(&CandidateRelayConfig{
+			Network: udp, Component: ComponentRTP, Address: "2001:db8::1", Port: 3478,
+			OnClose: func() error { origControl1.Add(1); return nil },
+		})
+		require.NoError(t, err)
+		origCand2, err := NewCandidateRelay(&CandidateRelayConfig{
+			Network: udp, Component: ComponentRTP, Address: "203.0.113.77", Port: 3478,
+			OnClose: func() error { origControl2.Add(1); return nil },
+		})
+		require.NoError(t, err)
+		require.NoError(t, agent.addCandidate(t.Context(), origCand1, origConn1, &gen, false))
+		require.NoError(t, agent.addCandidate(t.Context(), origCand2, origConn2, &gen, false))
+
+		dupConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
+		var dupAllocCloses, dupControlCloses atomic.Int32
+		agent.addRelayCandidates(t.Context(), gen, mustGatherConfig(t).networkTypes, relayEndpoint{
+			network: udp,
+			address: net.ParseIP("2001:db8::1"),
+			port:    3478,
+			relAddr: "198.51.100.77",
+			relPort: 50000,
+			conn:    dupConn,
+			closeConn: func() {
+				dupAllocCloses.Add(1)
+				_ = dupConn.Close()
+			},
+			onClose: func() error {
+				dupControlCloses.Add(1)
+
+				return nil
+			},
+		})
+
+		require.Equal(t, int32(1), dupAllocCloses.Load())
+		require.Equal(t, int32(1), dupConn.closeCount.Load())
+		require.Equal(t, int32(1), dupControlCloses.Load())
+		require.Zero(t, origConn1.closeCount.Load())
+		require.Zero(t, origConn2.closeCount.Load())
+		require.Zero(t, origControl1.Load())
+		require.Zero(t, origControl2.Load())
+
+		candidates, err := agent.GetLocalCandidates()
+		require.NoError(t, err)
+		require.Len(t, candidates, 2)
+
+		remoteV6, err := NewCandidateHost(&CandidateHostConfig{
+			Network: udp, Address: "2001:db8::99", Port: 9000, Component: ComponentRTP,
+		})
+		require.NoError(t, err)
+		remoteV4, err := NewCandidateHost(&CandidateHostConfig{
+			Network: udp, Address: "198.51.100.99", Port: 9001, Component: ComponentRTP,
+		})
+		require.NoError(t, err)
+
+		for _, cand := range candidates {
+			dst := remoteV4
+			if cand.NetworkType().IsIPv6() {
+				dst = remoteV6
+			}
+			n, writeErr := cand.writeTo([]byte("ping"), dst)
+			require.NoError(t, writeErr)
+			require.Equal(t, len("ping"), n)
+		}
+		require.Equal(t, int32(1), origConn1.writeCount.Load())
+		require.Equal(t, int32(1), origConn2.writeCount.Load())
+
+		require.NoError(t, agent.Close())
+		require.Equal(t, int32(1), dupControlCloses.Load())
+		require.Equal(t, int32(1), origControl1.Load())
+		require.Equal(t, int32(1), origControl2.Load())
+	})
+
+	t.Run("stale generation releases endpoint once and preserves existing candidate", func(t *testing.T) {
+		defer test.CheckRoutines(t)()
+
+		appendRule := AddressRewriteRule{
+			External:        []string{"203.0.113.77"},
+			Local:           "198.51.100.77",
+			AsCandidateType: CandidateTypeRelay,
+			Mode:            AddressRewriteAppend,
+		}
+		agent, err := NewAgent(
+			WithNet(newHostGatherNet(nil)),
+			WithMulticastDNSMode(MulticastDNSModeDisabled),
+			WithAddressRewriteRules(appendRule),
+		)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, agent.Close()) }()
+		require.NoError(t, agent.OnCandidate(func(Candidate) {}))
+
+		gen := agent.gatherGeneration
+		origConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("198.51.100.10"), Port: 3478})
+		origCand, err := NewCandidateRelay(&CandidateRelayConfig{
+			Network: udp, Component: ComponentRTP, Address: "198.51.100.10", Port: 3478,
+		})
+		require.NoError(t, err)
+		require.NoError(t, agent.addCandidate(t.Context(), origCand, origConn, &gen, false))
+
+		staleConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
+		var staleAllocCloses, staleControlCloses atomic.Int32
+		agent.addRelayCandidates(t.Context(), gen+1, mustGatherConfig(t).networkTypes, relayEndpoint{
+			network: udp,
+			address: net.ParseIP("2001:db8::1"),
+			port:    3478,
+			relAddr: "198.51.100.77",
+			relPort: 50000,
+			conn:    staleConn,
+			closeConn: func() {
+				staleAllocCloses.Add(1)
+				_ = staleConn.Close()
+			},
+			onClose: func() error {
+				staleControlCloses.Add(1)
+
+				return nil
+			},
+		})
+
+		require.Equal(t, int32(1), staleAllocCloses.Load())
+		require.Equal(t, int32(1), staleConn.closeCount.Load())
+		require.Equal(t, int32(1), staleControlCloses.Load())
+
+		candidates, err := agent.GetLocalCandidates()
+		require.NoError(t, err)
+		require.Len(t, candidates, 1)
+		require.Equal(t, "198.51.100.10", candidates[0].Address())
+
+		remoteV4, err := NewCandidateHost(&CandidateHostConfig{
+			Network: udp, Address: "198.51.100.99", Port: 9001, Component: ComponentRTP,
+		})
+		require.NoError(t, err)
+		n, err := candidates[0].writeTo([]byte("ping"), remoteV4)
+		require.NoError(t, err)
+		require.Equal(t, len("ping"), n)
+		require.Equal(t, int32(1), origConn.writeCount.Load())
+
+		require.NoError(t, agent.Close())
+		require.Equal(t, int32(1), staleControlCloses.Load())
+	})
+}
+
+func TestAddRelayCandidatesWithRewriteAcceptedOwnerAndTeardown(t *testing.T) {
+	t.Run("accepted alias followed by duplicate and another accepted alias reuses allocation", func(t *testing.T) {
+		defer test.CheckRoutines(t)()
+
+		appendRule := AddressRewriteRule{
+			External:        []string{"203.0.113.88", "203.0.113.89"},
+			Local:           "198.51.100.77",
+			AsCandidateType: CandidateTypeRelay,
+			Mode:            AddressRewriteAppend,
+		}
+		agent, err := NewAgent(
+			WithNet(newHostGatherNet(nil)),
+			WithMulticastDNSMode(MulticastDNSModeDisabled),
+			WithAddressRewriteRules(appendRule),
+		)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, agent.Close()) }()
+		require.NoError(t, agent.OnCandidate(func(Candidate) {}))
+
+		gen := agent.gatherGeneration
+		existingConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("203.0.113.88"), Port: 3478})
+		var existingControlCloses atomic.Int32
+		existingCand, err := NewCandidateRelay(&CandidateRelayConfig{
+			Network: udp, Component: ComponentRTP, Address: "203.0.113.88", Port: 3478,
+			OnClose: func() error { existingControlCloses.Add(1); return nil },
+		})
+		require.NoError(t, err)
+		require.NoError(t, agent.addCandidate(t.Context(), existingCand, existingConn, &gen, false))
+
+		newConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
+		var newAllocCloses, newControlCloses atomic.Int32
+		agent.addRelayCandidates(t.Context(), gen, mustGatherConfig(t).networkTypes, relayEndpoint{
+			network: udp,
+			address: net.ParseIP("2001:db8::1"),
+			port:    3478,
+			relAddr: "198.51.100.77",
+			relPort: 50000,
+			conn:    newConn,
+			closeConn: func() {
+				newAllocCloses.Add(1)
+				_ = newConn.Close()
+			},
+			onClose: func() error {
+				newControlCloses.Add(1)
+
+				return nil
+			},
+		})
+
+		candidates, err := agent.GetLocalCandidates()
+		require.NoError(t, err)
+		byAddr := make(map[string]Candidate, len(candidates))
+		for _, cand := range candidates {
+			byAddr[cand.Address()] = cand
+		}
+		require.Len(t, byAddr, 3)
+		require.Contains(t, byAddr, "2001:db8::1")
+		require.Contains(t, byAddr, "203.0.113.88")
+		require.Contains(t, byAddr, "203.0.113.89")
+
+		require.Zero(t, newAllocCloses.Load())
+		require.Zero(t, newConn.closeCount.Load())
+		require.Zero(t, newControlCloses.Load())
+		require.Zero(t, existingConn.closeCount.Load())
+		require.Zero(t, existingControlCloses.Load())
+
+		remoteV6, err := NewCandidateHost(&CandidateHostConfig{
+			Network: udp, Address: "2001:db8::99", Port: 9000, Component: ComponentRTP,
+		})
+		require.NoError(t, err)
+		remoteV4, err := NewCandidateHost(&CandidateHostConfig{
+			Network: udp, Address: "198.51.100.99", Port: 9001, Component: ComponentRTP,
+		})
+		require.NoError(t, err)
+
+		n, err := byAddr["2001:db8::1"].writeTo([]byte("first"), remoteV6)
+		require.NoError(t, err)
+		require.Equal(t, len("first"), n)
+
+		n, err = byAddr["203.0.113.89"].writeTo([]byte("second"), remoteV4)
+		require.NoError(t, err)
+		require.Equal(t, len("second"), n)
+
+		n, err = byAddr["203.0.113.88"].writeTo([]byte("existing"), remoteV4)
+		require.NoError(t, err)
+		require.Equal(t, len("existing"), n)
+
+		require.Equal(t, int32(2), newConn.writeCount.Load())
+		require.Equal(t, int32(1), existingConn.writeCount.Load())
+
+		require.NoError(t, agent.Close())
+		require.Zero(t, newAllocCloses.Load())
+		require.Equal(t, int32(1), newControlCloses.Load())
+		require.Equal(t, int32(1), existingControlCloses.Load())
+		require.True(t, newConn.closed.Load())
+		require.True(t, existingConn.closed.Load())
+	})
+
+	t.Run("same-generation Failed transition orders teardown strictly before or after batch", func(t *testing.T) {
+		defer test.CheckRoutines(t)()
+
+		appendRule := AddressRewriteRule{
+			External:        []string{"203.0.113.77"},
+			Local:           "198.51.100.77",
+			AsCandidateType: CandidateTypeRelay,
+			Mode:            AddressRewriteAppend,
+		}
+		agent, err := NewAgent(
+			WithNet(newHostGatherNet(nil)),
+			WithMulticastDNSMode(MulticastDNSModeDisabled),
+			WithAddressRewriteRules(appendRule),
+		)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, agent.Close()) }()
+
+		var eventsMu sync.Mutex
+		var events []string
+		recordEvent := func(ev string) {
+			eventsMu.Lock()
+			events = append(events, ev)
+			eventsMu.Unlock()
+		}
+
+		gatherCtx, cancelGather := context.WithCancel(t.Context())
+		defer cancelGather()
+
+		var notifiedCount atomic.Int32
+		bothNotified := make(chan struct{})
+		failedDone := make(chan error, 1)
+		var triggerFailedOnce sync.Once
+		require.NoError(t, agent.OnCandidate(func(cand Candidate) {
+			if cand == nil {
+				return
+			}
+			recordEvent("accepted:" + cand.Address())
+			triggerFailedOnce.Do(func() {
+				// Cancel the gather context after ownership transfers to confirm
+				// late cancellation cannot release endpoint resources twice.
+				cancelGather()
+				go func() {
+					failedDone <- agent.loop.Run(t.Context(), func(context.Context) {
+						recordEvent("failed-start")
+						agent.updateConnectionState(ConnectionStateFailed)
+						recordEvent("failed-end")
+					})
+				}()
+			})
+			if notifiedCount.Add(1) == 2 {
+				close(bothNotified)
+			}
+		}))
+
+		// Hold the loop while starting the multi-alias batch; OnCandidate queues
+		// a same-generation Failed transition as soon as the first alias is
+		// enqueued so it races against the second alias if they were separate tasks.
+		loopHeld := make(chan struct{})
+		releaseLoop := make(chan struct{})
+		holdDone := make(chan error, 1)
+		go func() {
+			holdDone <- agent.loop.Run(t.Context(), func(context.Context) {
+				close(loopHeld)
+				<-releaseLoop
+			})
+		}()
+		<-loopHeld
+
+		gen := agent.gatherGeneration
+		networkTypes := mustGatherConfig(t).networkTypes
+		newConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
+		var allocCloses, controlCloses atomic.Int32
+		batchDone := make(chan struct{})
+		go func() {
+			defer close(batchDone)
+			agent.addRelayCandidates(gatherCtx, gen, networkTypes, relayEndpoint{
+				network: udp,
+				address: net.ParseIP("2001:db8::1"),
+				port:    3478,
+				relAddr: "198.51.100.77",
+				relPort: 50000,
+				conn:    newConn,
+				closeConn: func() {
+					allocCloses.Add(1)
+					_ = newConn.Close()
+				},
+				onClose: func() error {
+					recordEvent("control-close")
+					controlCloses.Add(1)
+
+					return nil
+				},
+			})
+		}()
+
+		close(releaseLoop)
+		require.NoError(t, <-holdDone)
+		<-batchDone
+		require.NoError(t, <-failedDone)
+		<-bothNotified
+
+		// Because the batch runs in one loop task, Failed ran strictly after
+		// both aliases were admitted, tearing down both together and firing
+		// onClose once with zero leaked aliases.
+		candidates, err := agent.GetLocalCandidates()
+		require.NoError(t, err)
+		require.Empty(t, candidates)
+		require.Zero(t, allocCloses.Load())
+		require.Equal(t, int32(1), controlCloses.Load())
+		require.True(t, newConn.closed.Load())
+
+		require.NoError(t, agent.Close())
+		require.Equal(t, int32(1), controlCloses.Load())
+
+		eventsMu.Lock()
+		defer eventsMu.Unlock()
+		require.Contains(t, events, "accepted:2001:db8::1")
+		require.Contains(t, events, "accepted:203.0.113.77")
+		failedStartIdx := slices.Index(events, "failed-start")
+		controlCloseIdx := slices.Index(events, "control-close")
+		failedEndIdx := slices.Index(events, "failed-end")
+		require.GreaterOrEqual(t, failedStartIdx, 0)
+		require.Greater(t, controlCloseIdx, failedStartIdx)
+		require.Less(t, controlCloseIdx, failedEndIdx)
+	})
+
+	t.Run("same-generation Failed transition queued concurrently with batch never splits aliases", func(t *testing.T) {
+		defer test.CheckRoutines(t)()
+
+		appendRule := AddressRewriteRule{
+			External:        []string{"203.0.113.77"},
+			Local:           "198.51.100.77",
+			AsCandidateType: CandidateTypeRelay,
+			Mode:            AddressRewriteAppend,
+		}
+		agent, err := NewAgent(
+			WithNet(newHostGatherNet(nil)),
+			WithMulticastDNSMode(MulticastDNSModeDisabled),
+			WithAddressRewriteRules(appendRule),
+		)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, agent.Close()) }()
+		require.NoError(t, agent.OnCandidate(func(Candidate) {}))
+
+		loopHeld := make(chan struct{})
+		releaseLoop := make(chan struct{})
+		holdDone := make(chan error, 1)
+		go func() {
+			holdDone <- agent.loop.Run(t.Context(), func(context.Context) {
+				close(loopHeld)
+				<-releaseLoop
+			})
+		}()
+		<-loopHeld
+
+		gen := agent.gatherGeneration
+		networkTypes := mustGatherConfig(t).networkTypes
+		newConn := newRelayLifecyclePacketConn(&net.UDPAddr{IP: net.ParseIP("2001:db8::1"), Port: 3478})
+		var allocCloses, controlCloses atomic.Int32
+		batchDone := make(chan struct{})
+		failedDone := make(chan error, 1)
+
+		go func() {
+			defer close(batchDone)
+			agent.addRelayCandidates(t.Context(), gen, networkTypes, relayEndpoint{
+				network: udp,
+				address: net.ParseIP("2001:db8::1"),
+				port:    3478,
+				relAddr: "198.51.100.77",
+				relPort: 50000,
+				conn:    newConn,
+				closeConn: func() {
+					allocCloses.Add(1)
+					_ = newConn.Close()
+				},
+				onClose: func() error {
+					controlCloses.Add(1)
+
+					return nil
+				},
+			})
+		}()
+		go func() {
+			failedDone <- agent.loop.Run(t.Context(), func(context.Context) {
+				agent.updateConnectionState(ConnectionStateFailed)
+			})
+		}()
+
+		close(releaseLoop)
+		require.NoError(t, <-holdDone)
+		<-batchDone
+		require.NoError(t, <-failedDone)
+
+		candidates, err := agent.GetLocalCandidates()
+		require.NoError(t, err)
+		require.Zero(t, allocCloses.Load())
+		if len(candidates) == 0 {
+			// Batch ran before Failed: both aliases were torn down together.
+			require.Equal(t, int32(1), controlCloses.Load())
+			require.True(t, newConn.closed.Load())
+		} else {
+			// Failed ran before batch: both aliases admitted and remain writable.
+			require.Len(t, candidates, 2)
+			require.Zero(t, controlCloses.Load())
+			require.False(t, newConn.closed.Load())
+
+			remoteV6, err := NewCandidateHost(&CandidateHostConfig{
+				Network: udp, Address: "2001:db8::99", Port: 9000, Component: ComponentRTP,
+			})
+			require.NoError(t, err)
+			remoteV4, err := NewCandidateHost(&CandidateHostConfig{
+				Network: udp, Address: "198.51.100.99", Port: 9001, Component: ComponentRTP,
+			})
+			require.NoError(t, err)
+			for _, cand := range candidates {
+				dst := remoteV4
+				if cand.NetworkType().IsIPv6() {
+					dst = remoteV6
+				}
+				n, writeErr := cand.writeTo([]byte("alive"), dst)
+				require.NoError(t, writeErr)
+				require.Equal(t, len("alive"), n)
+			}
+			require.Equal(t, int32(2), newConn.writeCount.Load())
+		}
+
+		require.NoError(t, agent.Close())
+		require.Equal(t, int32(1), controlCloses.Load())
+		require.True(t, newConn.closed.Load())
+	})
+}
+
 func TestResolveAddressRewriteRespectsInterface(t *testing.T) {
 	for _, candidateType := range []CandidateType{CandidateTypeServerReflexive, CandidateTypeRelay} {
 		t.Run(candidateType.String(), func(t *testing.T) {
@@ -2142,7 +2734,8 @@ func TestCreateRelayCandidateErrorPaths(t *testing.T) {
 	})
 
 	t.Run("invalid candidate closes connection", func(t *testing.T) {
-		closed := false
+		var allocCloses, controlCloses atomic.Int32
+		conn := newRelayLifecyclePacketConn(nil)
 		agent := newAgent(t)
 		agent.addRelayCandidates(context.Background(), agent.gatherGeneration, agent.networkTypes, relayEndpoint{
 			network: "bogus-network",
@@ -2150,20 +2743,29 @@ func TestCreateRelayCandidateErrorPaths(t *testing.T) {
 			port:    3478,
 			relAddr: "198.51.100.4",
 			relPort: 5000,
-			conn:    newStubPacketConn(nil),
+			conn:    conn,
 			closeConn: func() {
-				closed = true
+				allocCloses.Add(1)
+				_ = conn.Close()
+			},
+			onClose: func() error {
+				controlCloses.Add(1)
+
+				return nil
 			},
 		})
 
 		candidates, err := agent.GetLocalCandidates()
 		require.NoError(t, err)
 		assert.Empty(t, candidates)
-		assert.True(t, closed)
+		assert.Equal(t, int32(1), allocCloses.Load())
+		assert.Equal(t, int32(1), conn.closeCount.Load())
+		assert.Equal(t, int32(1), controlCloses.Load())
 	})
 
 	t.Run("canceled gather closes candidate", func(t *testing.T) {
-		onCloseCalls := 0
+		var allocCloses, controlCloses atomic.Int32
+		conn := newRelayLifecyclePacketConn(nil)
 		agent := newAgent(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -2173,9 +2775,13 @@ func TestCreateRelayCandidateErrorPaths(t *testing.T) {
 			port:    3478,
 			relAddr: "198.51.100.5",
 			relPort: 5000,
-			conn:    newStubPacketConn(nil),
+			conn:    conn,
+			closeConn: func() {
+				allocCloses.Add(1)
+				_ = conn.Close()
+			},
 			onClose: func() error {
-				onCloseCalls++
+				controlCloses.Add(1)
 
 				return errNotImplemented
 			},
@@ -2184,7 +2790,9 @@ func TestCreateRelayCandidateErrorPaths(t *testing.T) {
 		candidates, err := agent.GetLocalCandidates()
 		require.NoError(t, err)
 		assert.Empty(t, candidates)
-		assert.Equal(t, 1, onCloseCalls)
+		assert.Equal(t, int32(1), allocCloses.Load())
+		assert.Equal(t, int32(1), conn.closeCount.Load())
+		assert.Equal(t, int32(1), controlCloses.Load())
 	})
 }
 
@@ -2457,6 +3065,56 @@ func (s *stubPacketConn) LocalAddr() net.Addr { return s.addr }
 func (s *stubPacketConn) SetDeadline(time.Time) error      { return nil }
 func (s *stubPacketConn) SetReadDeadline(time.Time) error  { return nil }
 func (s *stubPacketConn) SetWriteDeadline(time.Time) error { return nil }
+
+type relayLifecyclePacketConn struct {
+	addr       net.Addr
+	closed     atomic.Bool
+	closeCount atomic.Int32
+	writeCount atomic.Int32
+	closedCh   chan struct{}
+	closeOnce  sync.Once
+}
+
+func newRelayLifecyclePacketConn(addr net.Addr) *relayLifecyclePacketConn {
+	if addr == nil {
+		addr = &net.UDPAddr{IP: net.IPv4zero, Port: 0}
+	}
+
+	return &relayLifecyclePacketConn{
+		addr:     addr,
+		closedCh: make(chan struct{}),
+	}
+}
+
+func (c *relayLifecyclePacketConn) ReadFrom([]byte) (int, net.Addr, error) {
+	<-c.closedCh
+
+	return 0, c.addr, io.EOF
+}
+
+func (c *relayLifecyclePacketConn) WriteTo(p []byte, _ net.Addr) (int, error) {
+	if c.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	c.writeCount.Add(1)
+
+	return len(p), nil
+}
+
+func (c *relayLifecyclePacketConn) Close() error {
+	c.closed.Store(true)
+	c.closeCount.Add(1)
+	c.closeOnce.Do(func() {
+		close(c.closedCh)
+	})
+
+	return nil
+}
+
+func (c *relayLifecyclePacketConn) LocalAddr() net.Addr              { return c.addr }
+func (c *relayLifecyclePacketConn) SetDeadline(time.Time) error      { return nil }
+func (c *relayLifecyclePacketConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *relayLifecyclePacketConn) SetWriteDeadline(time.Time) error { return nil }
 
 type mockUDPMux struct {
 	listenAddrs []net.Addr
