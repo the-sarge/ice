@@ -268,8 +268,8 @@ func connectGathered(tb testing.TB, aAgent, bAgent *Agent) (*Conn, *Conn) {
 	)
 
 	go func() {
-		defer close(accepted)
 		aConn, acceptErr = aAgent.Accept(ctx, bUfrag, bPwd)
+		close(accepted)
 		if acceptErr != nil {
 			cancel()
 		}
@@ -281,7 +281,7 @@ func connectGathered(tb testing.TB, aAgent, bAgent *Agent) (*Conn, *Conn) {
 
 	// Ensure accepted
 	<-accepted
-	if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) {
+	if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) && !errors.Is(acceptErr, ErrCanceledByCaller) {
 		require.NoError(tb, acceptErr)
 	}
 	require.NoError(tb, dialErr)

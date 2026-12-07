@@ -857,8 +857,8 @@ func TestConnectivityOnStartup(t *testing.T) {
 
 		var acceptErr error
 		go func() {
-			defer close(accepted)
 			aConn, acceptErr = aAgent.Accept(ctx, bUfrag, bPwd)
+			close(accepted)
 			if acceptErr != nil {
 				cancel()
 			}
@@ -869,6 +869,8 @@ func TestConnectivityOnStartup(t *testing.T) {
 		case <-accepted:
 			require.NoError(t, acceptErr)
 		case <-ctx.Done():
+			<-accepted
+			require.NoError(t, acceptErr)
 			require.FailNow(t, "timed out waiting for ConnectionStateChecking")
 		}
 
@@ -879,7 +881,7 @@ func TestConnectivityOnStartup(t *testing.T) {
 
 		// Ensure accepted
 		<-accepted
-		if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) {
+		if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) && !errors.Is(acceptErr, ErrCanceledByCaller) {
 			require.NoError(t, acceptErr)
 		}
 		require.NoError(t, dialErr)
@@ -3921,8 +3923,8 @@ func connectWithVNet(t *testing.T, aAgent, bAgent *Agent, options ...[]GatherOpt
 	)
 
 	go func() {
-		defer close(accepted)
 		aConn, acceptErr = aAgent.Accept(ctx, bUfrag, bPwd)
+		close(accepted)
 		if acceptErr != nil {
 			cancel()
 		}
@@ -3935,7 +3937,7 @@ func connectWithVNet(t *testing.T, aAgent, bAgent *Agent, options ...[]GatherOpt
 
 	// Ensure accepted
 	<-accepted
-	if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) {
+	if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) && !errors.Is(acceptErr, ErrCanceledByCaller) {
 		require.NoError(t, acceptErr)
 	}
 	require.NoError(t, dialErr)
