@@ -734,15 +734,25 @@ func setupPeerReflexiveReplacementPair(
 	})
 	require.NoError(t, err)
 
-	var oldPair *CandidatePair
+	var (
+		added   bool
+		oldPair *CandidatePair
+	)
 	require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) {
 		agent.localCandidates[local.NetworkType()] = []Candidate{local}
-		require.True(t, agent.addRemoteCandidate(prflx))
+		added = agent.addRemoteCandidate(prflx)
+		if !added {
+			return
+		}
 		oldPair = agent.findPair(local, prflx)
-		require.NotNil(t, oldPair)
+		if oldPair == nil {
+			return
+		}
 		oldPair.state = CandidatePairStateSucceeded
 		agent.setSelectedPair(oldPair)
 	}))
+	require.True(t, added)
+	require.NotNil(t, oldPair)
 
 	host, err := NewCandidateHost(&CandidateHostConfig{
 		Network:   "udp",
@@ -973,27 +983,48 @@ func TestRemoteReplacementPreservesQueuedSelectionCallbacksFIFO(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	var (
+		sentinelAdded bool
+		sentinelPair  *CandidatePair
+	)
 	require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) {
 		agent.localCandidates[local.NetworkType()] = []Candidate{local}
-		require.True(t, agent.addRemoteCandidate(sentinel))
-		sentinelPair := agent.findPair(local, sentinel)
-		require.NotNil(t, sentinelPair)
+		sentinelAdded = agent.addRemoteCandidate(sentinel)
+		if !sentinelAdded {
+			return
+		}
+		sentinelPair = agent.findPair(local, sentinel)
+		if sentinelPair == nil {
+			return
+		}
 		sentinelPair.state = CandidatePairStateSucceeded
 		agent.setSelectedPair(sentinelPair)
 	}))
+	require.True(t, sentinelAdded)
+	require.NotNil(t, sentinelPair)
 
 	// Hold the notifier goroutine on the sentinel callback so oldPair remains
 	// queued when peer-reflexive remote replacement occurs.
 	<-firstStarted
 
-	var oldPair *CandidatePair
+	var (
+		prflxAdded bool
+		oldPair    *CandidatePair
+	)
 	require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) {
-		require.True(t, agent.addRemoteCandidate(prflx))
+		prflxAdded = agent.addRemoteCandidate(prflx)
+		if !prflxAdded {
+			return
+		}
 		oldPair = agent.findPair(local, prflx)
-		require.NotNil(t, oldPair)
+		if oldPair == nil {
+			return
+		}
 		oldPair.state = CandidatePairStateSucceeded
 		agent.setSelectedPair(oldPair)
 	}))
+	require.True(t, prflxAdded)
+	require.NotNil(t, oldPair)
 
 	signaledHost, err := NewCandidateHost(&CandidateHostConfig{
 		Network:   "udp",

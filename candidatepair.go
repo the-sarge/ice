@@ -20,14 +20,34 @@ type candidatePairTraffic struct {
 	lastPacketReceivedAt atomic.Int64 // monotonic nanos since timeRef, see getMonoNanos
 }
 
+func storeMaxMonoNanos(dst *atomic.Int64, nanos int64) {
+	for {
+		cur := dst.Load()
+		if cur != 0 && cur >= nanos {
+			return
+		}
+		if dst.CompareAndSwap(cur, nanos) {
+			return
+		}
+	}
+}
+
 func (t *candidatePairTraffic) recordPacketSent(n int) {
+	if n <= 0 {
+		return
+	}
+
+	t.recordPacketSentAt(n, getMonoNanos(time.Now()))
+}
+
+func (t *candidatePairTraffic) recordPacketSentAt(n int, nanos int64) {
 	if n <= 0 {
 		return
 	}
 
 	t.packetsSent.Add(1)
 	t.bytesSent.Add(uint64(n)) // #nosec G115 -- n > 0 validated above
-	t.lastPacketSentAt.Store(getMonoNanos(time.Now()))
+	storeMaxMonoNanos(&t.lastPacketSentAt, nanos)
 }
 
 func (t *candidatePairTraffic) recordPacketReceived(n int) {
@@ -35,9 +55,17 @@ func (t *candidatePairTraffic) recordPacketReceived(n int) {
 		return
 	}
 
+	t.recordPacketReceivedAt(n, getMonoNanos(time.Now()))
+}
+
+func (t *candidatePairTraffic) recordPacketReceivedAt(n int, nanos int64) {
+	if n <= 0 {
+		return
+	}
+
 	t.packetsReceived.Add(1)
 	t.bytesReceived.Add(uint64(n)) // #nosec G115 -- n > 0 validated above
-	t.lastPacketReceivedAt.Store(getMonoNanos(time.Now()))
+	storeMaxMonoNanos(&t.lastPacketReceivedAt, nanos)
 }
 
 func newCandidatePair(local, remote Candidate, controlling bool) *CandidatePair {
