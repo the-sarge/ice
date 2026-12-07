@@ -801,6 +801,9 @@ func TestConnectivityOnStartup(t *testing.T) {
 	require.NoError(t, wan.AddNet(net1))
 
 	require.NoError(t, wan.Start())
+	defer func() {
+		require.NoError(t, wan.Stop())
+	}()
 
 	aNotifier, aConnected := onConnected()
 	bNotifier, bConnected := onConnected()
@@ -852,7 +855,7 @@ func TestConnectivityOnStartup(t *testing.T) {
 			}
 		}))
 
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 
 		var acceptErr error
@@ -867,10 +870,18 @@ func TestConnectivityOnStartup(t *testing.T) {
 		select {
 		case <-accepting:
 		case <-accepted:
+			if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) && !errors.Is(acceptErr, ErrCanceledByCaller) {
+				require.NoError(t, acceptErr)
+			}
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				require.FailNow(t, "timed out waiting for ConnectionStateChecking")
+			}
 			require.NoError(t, acceptErr)
 		case <-ctx.Done():
 			<-accepted
-			require.NoError(t, acceptErr)
+			if acceptErr != nil && !errors.Is(acceptErr, context.Canceled) && !errors.Is(acceptErr, ErrCanceledByCaller) {
+				require.NoError(t, acceptErr)
+			}
 			require.FailNow(t, "timed out waiting for ConnectionStateChecking")
 		}
 
@@ -894,8 +905,6 @@ func TestConnectivityOnStartup(t *testing.T) {
 	// Note: this assumes ConnectionStateConnected is thrown after selecting the final pair
 	<-aConnected
 	<-bConnected
-
-	require.NoError(t, wan.Stop())
 }
 
 func TestConnectivityLite(t *testing.T) {
