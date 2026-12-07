@@ -597,12 +597,20 @@ func TestSendNominationRequest(t *testing.T) {
 
 		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
 		require.NoError(t, err)
-		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
+		remote, err := NewCandidateHost(&CandidateHostConfig{
+			Network:   "udp",
+			Address:   "127.0.0.1",
+			Port:      54321,
+			Component: 1,
+			Priority:  local.Priority() - 1,
+		})
 		require.NoError(t, err)
 
 		mockConn := &mockPacketConnWithCapture{}
 		local.conn = mockConn
 		expectedPrio := (1<<24)*uint32(CandidateTypePeerReflexive.Preference()) + local.Priority()%(1<<24)
+		require.NotEqual(t, expectedPrio, local.Priority(), "a host candidate's own priority must not be sent")
+		require.NotEqual(t, expectedPrio, remote.prflxPriority(), "remote fixture must have a distinct peer-reflexive priority")
 
 		ackPkt := fakeDtlsPacket("renom-ack")
 		flight1 := fakeDtlsPacket("renom-flight-1")
@@ -614,6 +622,7 @@ func TestSendNominationRequest(t *testing.T) {
 		var pair *CandidatePair
 		var pending []bindingRequest
 		var idxAfterFirst, idxAfterSecond int
+		var sendErr error
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
 			agent.localUfrag = testLocalUfrag
 			agent.localPwd = testLocalPwd
@@ -626,18 +635,23 @@ func TestSendNominationRequest(t *testing.T) {
 			pair = agent.addPair(local, remote)
 			pair.state = CandidatePairStateSucceeded
 
-			require.NoError(t, agent.sendNominationRequest(pair, 77))
+			if sendErr = agent.sendNominationRequest(pair, 77); sendErr != nil {
+				return
+			}
 			agent.piggyback.mu.Lock()
 			idxAfterFirst = agent.piggyback.packetsIndex
 			agent.piggyback.mu.Unlock()
 
-			require.NoError(t, agent.sendNominationRequest(pair, 78))
+			if sendErr = agent.sendNominationRequest(pair, 78); sendErr != nil {
+				return
+			}
 			agent.piggyback.mu.Lock()
 			idxAfterSecond = agent.piggyback.packetsIndex
 			agent.piggyback.mu.Unlock()
 
 			pending = append(pending, agent.pendingBindingRequests...)
 		}))
+		require.NoError(t, sendErr)
 
 		assert.Equal(t, 1, idxAfterFirst)
 		assert.Equal(t, 0, idxAfterSecond)
@@ -721,15 +735,24 @@ func TestSendNominationRequest(t *testing.T) {
 
 		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
 		require.NoError(t, err)
-		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
+		remote, err := NewCandidateHost(&CandidateHostConfig{
+			Network:   "udp",
+			Address:   "127.0.0.1",
+			Port:      54321,
+			Component: 1,
+			Priority:  local.Priority() - 1,
+		})
 		require.NoError(t, err)
 
 		mockConn := &mockPacketConnWithCapture{}
 		local.conn = mockConn
 		expectedPrio := (1<<24)*uint32(CandidateTypePeerReflexive.Preference()) + local.Priority()%(1<<24)
+		require.NotEqual(t, expectedPrio, local.Priority(), "a host candidate's own priority must not be sent")
+		require.NotEqual(t, expectedPrio, remote.prflxPriority(), "remote fixture must have a distinct peer-reflexive priority")
 
 		var pair *CandidatePair
 		var pending []bindingRequest
+		var sendErr error
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
 			agent.localUfrag = testLocalUfrag
 			agent.localPwd = testLocalPwd
@@ -738,9 +761,12 @@ func TestSendNominationRequest(t *testing.T) {
 			agent.tieBreaker = tieBreaker
 
 			pair = agent.addPair(local, remote)
-			require.NoError(t, agent.sendNominationRequest(pair, 0))
+			if sendErr = agent.sendNominationRequest(pair, 0); sendErr != nil {
+				return
+			}
 			pending = append(pending, agent.pendingBindingRequests...)
 		}))
+		require.NoError(t, sendErr)
 
 		require.Len(t, mockConn.sentPackets, 1)
 		msg := assertCapturedBindingRequest(t, mockConn.sentPackets[0], capturedBindingRequestExpectation{
@@ -780,15 +806,24 @@ func TestSendNominationRequest(t *testing.T) {
 
 		local, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 12345, Component: 1})
 		require.NoError(t, err)
-		remote, err := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "127.0.0.1", Port: 54321, Component: 1})
+		remote, err := NewCandidateHost(&CandidateHostConfig{
+			Network:   "udp",
+			Address:   "127.0.0.1",
+			Port:      54321,
+			Component: 1,
+			Priority:  local.Priority() - 1,
+		})
 		require.NoError(t, err)
 
 		mockConn := &mockPacketConnWithCapture{}
 		local.conn = mockConn
 		expectedPrio := (1<<24)*uint32(CandidateTypePeerReflexive.Preference()) + local.Priority()%(1<<24)
+		require.NotEqual(t, expectedPrio, local.Priority(), "a host candidate's own priority must not be sent")
+		require.NotEqual(t, expectedPrio, remote.prflxPriority(), "remote fixture must have a distinct peer-reflexive priority")
 
 		var pair *CandidatePair
 		var pending []bindingRequest
+		var sendErr error
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
 			agent.localUfrag = testLocalUfrag
 			agent.localPwd = testLocalPwd
@@ -797,9 +832,12 @@ func TestSendNominationRequest(t *testing.T) {
 			agent.tieBreaker = tieBreaker
 
 			pair = agent.addPair(local, remote)
-			require.NoError(t, agent.sendNominationRequest(pair, 42))
+			if sendErr = agent.sendNominationRequest(pair, 42); sendErr != nil {
+				return
+			}
 			pending = append(pending, agent.pendingBindingRequests...)
 		}))
+		require.NoError(t, sendErr)
 
 		require.Len(t, mockConn.sentPackets, 1)
 		msg := assertCapturedBindingRequest(t, mockConn.sentPackets[0], capturedBindingRequestExpectation{

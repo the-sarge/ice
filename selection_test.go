@@ -1948,10 +1948,20 @@ func TestBindingRequestPriorityAttr(t *testing.T) {
 		packets := &mockPacketConnWithCapture{}
 		local.conn = packets
 
+		remote, err := NewCandidateHost(&CandidateHostConfig{
+			Network:   "udp",
+			Address:   "1.2.3.5",
+			Port:      12350,
+			Component: 1,
+			Priority:  local.Priority() - 1,
+		})
+		require.NoError(t, err)
+
 		expected := (1<<24)*uint32(CandidateTypePeerReflexive.Preference()) + local.Priority()%(1<<24)
 		require.NotEqual(t, expected, local.Priority(), "a host candidate's own priority must not be sent")
+		require.NotEqual(t, expected, remote.prflxPriority(), "remote fixture must have a distinct peer-reflexive priority")
 
-		return agent, local, newHostRemote(t), packets, expected
+		return agent, local, remote, packets, expected
 	}
 
 	t.Run("controlling ping", func(t *testing.T) {
@@ -2032,6 +2042,7 @@ func TestBindingRequestPriorityAttr(t *testing.T) {
 		agent, local, remote, packets, expected := setup(t)
 		var pair *CandidatePair
 		var pending []bindingRequest
+		var sendErr error
 		require.NoError(t, agent.loop.Run(agent.loop, func(_ context.Context) {
 			// Deliberately invert agent.isControlling to verify both nomination callers emit ICE-CONTROLLING.
 			agent.isControlling.Store(false)
@@ -2039,9 +2050,12 @@ func TestBindingRequestPriorityAttr(t *testing.T) {
 			agent.selector = sel
 			pair = agent.addPair(local, remote)
 			sel.nominatePair(pair)
-			require.NoError(t, agent.sendNominationRequest(pair, 1))
+			if sendErr = agent.sendNominationRequest(pair, 1); sendErr != nil {
+				return
+			}
 			pending = append(pending, agent.pendingBindingRequests...)
 		}))
+		require.NoError(t, sendErr)
 		require.Len(t, packets.sentPackets, 2)
 		want := capturedBindingRequestExpectation{
 			username:     captureRemoteUfrag + ":" + captureLocalUfrag,
