@@ -293,6 +293,34 @@ func (c *candidateBase) start(a *Agent, conn net.PacketConn, initializedCh <-cha
 	go c.recvLoop(initializedCh)
 }
 
+// tryStart starts the candidate unless agent shutdown has already begun
+// aborting started candidate I/O.
+func (c *candidateBase) tryStart(a *Agent, conn net.PacketConn, initializedCh <-chan struct{}) bool {
+	if c.conn != nil {
+		c.agent().log.Warn("Can't start already started candidateBase")
+
+		return true
+	}
+	c.currAgent = a
+	c.conn = conn
+	c.addrPortConn = asAddrPortReaderWriter(conn)
+	c.closeCh = make(chan struct{})
+	c.closedCh = make(chan struct{})
+	if !a.tryRegisterStartedCandidate(c) {
+		c.currAgent = nil
+		c.conn = nil
+		c.addrPortConn = nil
+		c.closeCh = nil
+		c.closedCh = nil
+
+		return false
+	}
+
+	go c.recvLoop(initializedCh)
+
+	return true
+}
+
 var bufferPool = sync.Pool{
 	New: func() any {
 		buf := make([]byte, receiveMTU)
