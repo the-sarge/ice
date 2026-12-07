@@ -44,19 +44,36 @@ tasks:
       - task: check
       - task: docs-check
       - task: race
-      - task: dependency-gate
       - task: platform-check
       - task: workflow-check
+      - task: dependency-gate
 
   preflight:
     desc: Full local certification with head/base receipt
     cmds:
-      - task: deep-check
-      - git status --short --branch
-      - git log -1 --format='preflight head %H'
       - |
-        base_sha="$(git rev-parse --verify '{{.BASE_REF | default "origin/main"}}^{commit}')"
+        set -euo pipefail
+        head_sha="$(git rev-parse --verify HEAD)"
+        base_ref='{{.BASE_REF}}'
+        snapshot="${CI_DOCS_SNAPSHOT:-0}"
+        if [[ -n "$base_ref" ]]; then
+          base_sha="$(git rev-parse --verify "${base_ref}^{commit}")"
+        else
+          # shellcheck source=scripts/ci/commit-range.sh
+          source scripts/ci/commit-range.sh
+          CI_HEAD_SHA="$head_sha" resolve_ci_range
+          base_sha="$(git rev-parse --verify "${CI_RANGE_BASE}^{commit}")"
+          if [[ -z "${CI_BASE_SHA:-}" && "$base_sha" == "$head_sha" ]]; then
+            snapshot=1
+          fi
+        fi
+        CI_BASE_SHA="$base_sha" CI_HEAD_SHA="$head_sha" CI_DOCS_SNAPSHOT="$snapshot" task deep-check
+        git status --short --branch
+        printf 'preflight head %s\n' "$head_sha"
         printf 'preflight base %s\n' "$base_sha"
+        if [[ "$snapshot" == "1" ]]; then
+          printf 'preflight docs_mode snapshot\n'
+        fi
 
   format-check:
     desc: Verify gofmt formatting

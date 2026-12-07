@@ -13,13 +13,10 @@ if ! resolve_ci_range; then
   exit 1
 fi
 
+base_sha="$(git rev-parse --verify "${CI_RANGE_BASE}^{commit}")"
 head_sha="$(git rev-parse --verify "${CI_RANGE_HEAD}^{commit}")"
-if ! merge_base="$(git merge-base "$CI_RANGE_BASE" "$head_sha")"; then
-  printf 'error: docs lane cannot determine a trustworthy merge base\n' >&2
-  exit 1
-fi
 
-if [[ "${CI_DOCS_SNAPSHOT:-0}" == "1" || "$merge_base" == "$head_sha" ]]; then
+if [[ "${CI_DOCS_SNAPSHOT:-0}" == "1" || ( -z "${CI_BASE_SHA:-}" && "$base_sha" == "$head_sha" ) ]]; then
   empty_tree="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
   set -f
   # shellcheck disable=SC2206
@@ -27,7 +24,7 @@ if [[ "${CI_DOCS_SNAPSHOT:-0}" == "1" || "$merge_base" == "$head_sha" ]]; then
   set +f
   git diff --check "$empty_tree" "$head_sha" -- "${doc_globs[@]}"
 else
-  git diff --check "$merge_base" "$head_sha"
+  git diff --check "$base_sha" "$head_sha"
 fi
 
 printf 'docs lane: whitespace hygiene passed\n'
