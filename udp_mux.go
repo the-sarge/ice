@@ -755,8 +755,8 @@ func (m *UDPMuxDefault) specificUDPBinding(network NetworkType) netip.AddrPort {
 	}
 	bound := canonicalAddrPort(netAddrToAddrPort(socket.LocalAddr()))
 	ip := bound.Addr()
-	if bound.Port() == 0 || ip.Is4() != network.IsIPv4() ||
-		!(ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast()) {
+	unicast := ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
+	if bound.Port() == 0 || ip.Is4() != network.IsIPv4() || !unicast {
 		return netip.AddrPort{}
 	}
 	return bound
