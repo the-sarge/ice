@@ -764,13 +764,21 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 	}
 
 	localAddresses := a.udpMux.GetListenAddresses()
+	multi, _ := a.udpMux.(*MultiUDPMuxDefault)
+	independent := multi != nil && multi.independentListeners()
 	type hostKey struct {
 		network         NetworkType
 		address         string
-		port            int
+		listenerPort    int
 		locationTracked bool
 	}
-	existingConfigs := make(map[hostKey]struct{})
+	// An empty group keeps the old single mapping. In a proved topology
+	// each child uniquely identifies one canonical bound endpoint.
+	type hostGroup struct {
+		ports     map[int]bool
+		listeners map[*UDPMuxDefault]bool
+	}
+	groups := make(map[hostKey]hostGroup)
 
 	for _, addr := range localAddresses {
 		udpAddr, ok := addr.(*net.UDPAddr)
@@ -790,6 +798,11 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 		candidateIPs, ok := a.rewriteCandidateAddresses(CandidateTypeHost, udpAddr.IP.String(), udpAddr.IP.String(), "")
 		if !ok {
 			continue
+		}
+
+		advertisedPort := udpAddr.Port
+		if a.addressRewriteMapper != nil {
+			advertisedPort = a.addressRewriteMapper.findExternalPort(CandidateTypeHost, udpAddr.IP.String(), "", udpAddr.Port)
 		}
 
 		for _, candidateIP := range candidateIPs {
@@ -821,18 +834,25 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 				IsLocationTracked: isLocationTracked,
 			}
 
-			// Detect a duplicate candidate before calling addCandidate().
-			// otherwise, addCandidate() detects the duplicate candidate
-			// and close its connection, invalidating all candidates
-			// that share the same connection.
-			key := hostKey{networkType, hostConfig.Address, hostConfig.Port, hostConfig.IsLocationTracked}
-			if _, ok := existingConfigs[key]; ok {
+			// Only a single numeric output can exclude competing aliases on
+			// this listener. Apply the same rule to the first proposal.
+			var listener *UDPMuxDefault
+			if independent && len(candidateIPs) == 1 && mdnsMode != MulticastDNSModeQueryAndGather && net.ParseIP(address) != nil {
+				listener = multi.hostListener(udpAddr, networkType)
+			}
+			key := hostKey{networkType, address, udpAddr.Port, isLocationTracked}
+			group, extra := groups[key]
+			if extra && (listener == nil || group.ports == nil || group.ports[advertisedPort] || group.listeners[listener]) {
 				continue
 			}
 
-			conn, err := a.udpMux.GetConn(localUfrag, udpAddr)
-			if err != nil {
-				return err
+			var conn net.PacketConn
+			if !extra {
+				var err error
+				conn, err = a.udpMux.GetConn(localUfrag, udpAddr)
+				if err != nil {
+					return err
+				}
 			}
 
 			transportConfig := hostConfig
@@ -851,20 +871,78 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 				cand.networkType = networkType
 			}
 			cand.address = address
-			a.rewriteCandidatePort(&cand.candidateBase, udpAddr.IP.String(), "")
+			cand.port = advertisedPort
 
-			if err := a.addCandidate(ctx, cand, conn, &generation, false); err != nil {
+			if extra {
+				if !a.addExtraMuxHost(ctx, generation, localUfrag, udpAddr, listener, cand) {
+					continue
+				}
+			} else if err := a.addCandidate(ctx, cand, conn, &generation, false); err != nil {
 				a.log.Warnf("failed to add candidate: %s %d: %v", candidateIP, udpAddr.Port, err)
 				a.cleanupCandidate(cand, conn, "failed")
 
 				continue
 			}
 
-			existingConfigs[key] = struct{}{}
+			if listener != nil {
+				if !extra {
+					group.ports = make(map[int]bool)
+					group.listeners = make(map[*UDPMuxDefault]bool)
+				}
+				group.ports[advertisedPort] = true
+				group.listeners[listener] = true
+			}
+			groups[key] = group
 		}
 	}
 
 	return nil
+}
+
+// addExtraMuxHost considers only proposals the old collision key would skip.
+// A detached registration can still send, so inspect admitted senders and
+// publish the new reader in a single loop turn. Never hold routesMu on entry
+// to the loop or during candidate admission.
+func (a *Agent) addExtraMuxHost(ctx context.Context, generation uint64, ufrag string, addr *net.UDPAddr,
+	listener *UDPMuxDefault, cand *CandidateHost,
+) bool {
+	added := false
+	err := a.loop.Run(ctx, func(context.Context) {
+		if ctx.Err() != nil || a.gatherGeneration != generation {
+			return
+		}
+		network := cand.NetworkType()
+		bound := listener.specificUDPBinding(network)
+		if !addrPortEqual(bound, netAddrToAddrPort(addr)) {
+			return
+		}
+		for _, local := range a.localCandidates[network] {
+			if !addrPortEqual(local.addrPort(), cand.addrPort()) {
+				continue
+			}
+			host, ok := local.(*CandidateHost)
+			if !ok {
+				return
+			}
+			owner := hostUDPListener(host.conn)
+			endpoint := owner.specificUDPBinding(network)
+			if !endpoint.IsValid() || owner == listener || endpoint == bound {
+				return
+			}
+		}
+		conn, acquireErr := listener.acquireConn(ufrag, addr, true)
+		if acquireErr != nil {
+			a.log.Debugf("Skipping extra UDP host on %s: %v", addr, acquireErr)
+			return
+		}
+		if addErr := a.addCandidateOnLoop(cand, conn, generation, false); addErr != nil {
+			a.log.Warnf("Failed to add extra UDP host on %s: %v", addr, addErr)
+			a.cleanupCandidate(cand, conn, "failed")
+			return
+		}
+		added = true
+	})
+	return err == nil && added
 }
 
 func (a *Agent) gatherCandidatesSrflxMapped(ctx context.Context, config *gatherConfig, generation uint64) {

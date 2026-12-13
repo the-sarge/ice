@@ -6,6 +6,7 @@ package ice
 import (
 	"fmt"
 	"net"
+	"net/netip"
 
 	"github.com/pion/logging"
 	"github.com/pion/transport/v5"
@@ -50,12 +51,49 @@ func NewMultiUDPMuxDefault(muxes ...UDPMux) (*MultiUDPMuxDefault, error) {
 // GetConn returns a PacketConn given the connection's ufrag and network
 // creates the connection if an existing one can't be found.
 func (m *MultiUDPMuxDefault) GetConn(ufrag string, addr net.Addr) (net.PacketConn, error) {
-	mux, ok := m.localAddrToMux[addr.String()]
-	if !ok {
+	mux := m.route(addr)
+	if mux == nil {
 		return nil, errNoUDPMuxAvailable
 	}
 
 	return mux.GetConn(ufrag, addr)
+}
+
+func (m *MultiUDPMuxDefault) route(addr net.Addr) UDPMux {
+	return m.localAddrToMux[addr.String()]
+}
+
+// independentListeners checks the entire topology once per gathering pass.
+// A shadowed child still runs a reader. Distinct owners of the same binding
+// can therefore compete even when only the last one is reachable by GetConn.
+func (m *MultiUDPMuxDefault) independentListeners() bool {
+	bindings := make(map[netip.AddrPort]*UDPMuxDefault, len(m.muxes))
+	for _, mux := range m.muxes {
+		child, ok := mux.(*UDPMuxDefault)
+		if !ok || child == nil || child.isUnspecified {
+			return false
+		}
+		network := NetworkTypeUDP6
+		if child.eligibleBinding.Addr().Is4() {
+			network = NetworkTypeUDP4
+		}
+		bound := child.specificUDPBinding(network)
+		if !bound.IsValid() || (bindings[bound] != nil && bindings[bound] != child) {
+			return false
+		}
+		bindings[bound] = child
+	}
+	return true
+}
+
+// hostListener uses the same effective route as GetConn. The advertised
+// family must match the actual listener, even after a rewrite.
+func (m *MultiUDPMuxDefault) hostListener(addr *net.UDPAddr, network NetworkType) *UDPMuxDefault {
+	child, _ := m.route(addr).(*UDPMuxDefault)
+	if !addrPortEqual(child.specificUDPBinding(network), netAddrToAddrPort(addr)) {
+		return nil
+	}
+	return child
 }
 
 // RemoveConnByUfrag forwards the removal request to each underlying UDP mux.

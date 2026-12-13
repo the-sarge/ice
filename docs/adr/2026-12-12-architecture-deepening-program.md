@@ -10,10 +10,10 @@ The six plans below own the accepted decisions and acceptance evidence for eight
 | 2 | [Host network selection](2026-12-12-host-networks-plan.md) | [#28](https://github.com/the-sarge/ice/issues/28) | H1 | 1 | None | Complete |
 | 3 | [Numbered nomination order](2026-12-12-controlled-nomination-plan.md) | [#30](https://github.com/the-sarge/ice/issues/30) | N1 | 1 | None | Complete |
 | 4 | [Shared socket lifetime](2026-12-12-shared-sockets-plan.md) | [#32](https://github.com/the-sarge/ice/issues/32) | M1, M2 | 2 | None | Complete |
-| 5 | [Advertised host ports](2026-12-12-host-ports-plan.md) | [#35](https://github.com/the-sarge/ice/issues/35) | W2, W1 | 2 | W1 requires W2 | W2 complete, W1 ready |
+| 5 | [Advertised host ports](2026-12-12-host-ports-plan.md) | [#35](https://github.com/the-sarge/ice/issues/35) | W2, W1 | 2 | W1 requires W2 | Complete |
 | 6 | [Selected pair statistics](2026-12-12-pair-statistics-plan.md) | [#37](https://github.com/the-sarge/ice/issues/37) | S1 | 1 | None | Complete |
 
-Seven of eight changes are complete. [W2 (#55)](https://github.com/the-sarge/ice/issues/55) preserves pending sibling checks on independent listeners. Only [W1 (#36)](https://github.com/the-sarge/ice/issues/36) is ready. Rework [draft PR #46](https://github.com/the-sarge/ice/pull/46) under the accepted W1 contract. Both slices use the same unicast decision in the advertised host ports plan. No cross-track edges or parallel work remain.
+All eight changes are complete. [W2 (#55)](https://github.com/the-sarge/ice/issues/55) preserves pending sibling checks on independent listeners. [W1 (#36)](https://github.com/the-sarge/ice/issues/36) uses the same unicast decision to preserve distinct advertised ports in [PR #46](https://github.com/the-sarge/ice/pull/46). No slices remain to dispatch.
 
 ## Outcomes closed without implementation
 
