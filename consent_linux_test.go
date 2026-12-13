@@ -5,12 +5,18 @@ package ice
 
 import (
 	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
 	"net"
+	"net/netip"
+	"syscall"
 	"testing"
 
 	"github.com/pion/stun/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 func consentListener(t *testing.T, ip string, port int) *UDPMuxDefault {
@@ -64,6 +70,71 @@ func consentAlias(t *testing.T, remote Candidate) *CandidateHost {
 	return alias
 }
 
+// Probe the host independently of the production classifier. Only an unavailable
+// operation can excuse the positive assertions. Unexpected replies fail the test.
+func bindingCapability(t *testing.T) error {
+	t.Helper()
+	flags := unix.SOCK_CLOEXEC | unix.SOCK_NONBLOCK
+	udp, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|flags, 0)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, unix.Close(udp)) }()
+	route, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|flags, unix.NETLINK_ROUTE)
+	if err != nil {
+		return fmt.Errorf("open NETLINK_ROUTE: %w", err)
+	}
+	defer func() { require.NoError(t, unix.Close(route)) }()
+	udpNS, err := unix.GetsockoptUint64(udp, unix.SOL_SOCKET, unix.SO_NETNS_COOKIE)
+	if err != nil {
+		return fmt.Errorf("UDP SO_NETNS_COOKIE: %w", err)
+	}
+	routeNS, err := unix.GetsockoptUint64(route, unix.SOL_SOCKET, unix.SO_NETNS_COOKIE)
+	if err != nil {
+		return fmt.Errorf("netlink SO_NETNS_COOKIE: %w", err)
+	}
+	require.Equal(t, udpNS, routeNS)
+	device, err := unix.GetsockoptInt(udp, unix.SOL_SOCKET, unix.SO_BINDTOIFINDEX)
+	if err != nil {
+		return fmt.Errorf("UDP SO_BINDTOIFINDEX: %w", err)
+	}
+	require.Zero(t, device)
+
+	// Independent RTM_GETROUTE request for 127.0.0.1.
+	var query [36]byte
+	order := binary.NativeEndian
+	order.PutUint32(query[:], 36)
+	order.PutUint16(query[4:], unix.RTM_GETROUTE)
+	order.PutUint16(query[6:], unix.NLM_F_REQUEST)
+	query[16], query[17] = unix.AF_INET, 32
+	order.PutUint16(query[28:], 8)
+	order.PutUint16(query[30:], unix.RTA_DST)
+	query[32], query[35] = 127, 1
+	if err = unix.Sendto(route, query[:], 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+		return fmt.Errorf("send RTM_GETROUTE: %w", err)
+	}
+	var reply [4096]byte
+	n, _, err := unix.Recvfrom(route, reply[:], 0)
+	if err != nil {
+		return fmt.Errorf("receive RTM_GETROUTE: %w", err)
+	}
+	messages, err := syscall.ParseNetlinkMessage(reply[:n])
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	msg := messages[0]
+	if msg.Header.Type == unix.NLMSG_ERROR {
+		require.GreaterOrEqual(t, len(msg.Data), 4)
+		switch order.Uint32(msg.Data) {
+		case ^uint32(unix.EPERM - 1):
+			return fmt.Errorf("RTM_GETROUTE: %w", unix.EPERM)
+		case ^uint32(unix.EACCES - 1):
+			return fmt.Errorf("RTM_GETROUTE: %w", unix.EACCES)
+		}
+	}
+	require.EqualValues(t, unix.RTM_NEWROUTE, msg.Header.Type)
+	require.GreaterOrEqual(t, len(msg.Data), unix.SizeofRtMsg)
+	require.EqualValues(t, unix.RTN_LOCAL, msg.Data[7])
+	return nil
+}
+
 func TestConsentPendingPairIdentity(t *testing.T) {
 	t.Run("one local with two remotes", func(t *testing.T) {
 		consentAgent(t, func(agent *Agent) {
@@ -84,10 +155,33 @@ func TestConsentPendingPairIdentity(t *testing.T) {
 			checkLateConflict(t, agent, late, failed)
 		})
 	})
-	for _, scenario := range []string{"independent", "replacement", "shared reader", "remote alias", "unidentified"} {
+	t.Run("assigned address", func(t *testing.T) {
+		addresses := []net.Addr{&net.IPNet{IP: net.ParseIP("192.0.2.1"), Mask: net.CIDRMask(24, 32)}}
+		require.True(t, assignedIPv4(netip.MustParseAddr("192.0.2.1"), addresses))
+		require.False(t, assignedIPv4(netip.MustParseAddr("192.0.2.255"), addresses))
+	})
+	capabilityErr := bindingCapability(t)
+	if capabilityErr != nil && !errors.Is(capabilityErr, unix.EPERM) && !errors.Is(capabilityErr, unix.EACCES) &&
+		!errors.Is(capabilityErr, unix.ENOPROTOOPT) && !errors.Is(capabilityErr, unix.EOPNOTSUPP) &&
+		!errors.Is(capabilityErr, unix.EAFNOSUPPORT) && !errors.Is(capabilityErr, unix.EPROTONOSUPPORT) {
+		t.Fatal(capabilityErr)
+	}
+	for _, scenario := range []string{"unknown", "broadcast", "independent", "replacement", "shared reader", "remote alias", "unidentified"} {
 		t.Run(scenario, func(t *testing.T) {
 			first := consentListener(t, "127.0.0.1", 0)
-			second := consentListener(t, "127.0.0.2", int(netAddrToAddrPort(first.LocalAddr()).Port()))
+			address := "127.0.0.2"
+			if scenario == "broadcast" {
+				address = "127.255.255.255"
+			}
+			second := consentListener(t, address, int(netAddrToAddrPort(first.LocalAddr()).Port()))
+			t.Logf("listeners %s and %s", first.LocalAddr(), second.LocalAddr())
+			if scenario == "unknown" {
+				// Simulate a failed constructor observation on an otherwise ordinary mux.
+				second.eligibleBinding = netip.AddrPort{}
+			}
+			if scenario == "broadcast" || scenario == "unknown" {
+				assert.False(t, second.specificUDPBinding(NetworkTypeUDP4).IsValid())
+			}
 			hostRemote, err := NewCandidateHost(&CandidateHostConfig{
 				Network: "udp", Address: "127.0.0.3", Port: 12350, Component: 1,
 			})
@@ -128,6 +222,13 @@ func TestConsentPendingPairIdentity(t *testing.T) {
 
 				send := func(local Candidate) *stun.Message { return sendConsentCheck(agent, local, remote) }
 				switch scenario {
+				case "broadcast", "unknown":
+					late := send(b)
+					assert.Len(t, agent.pendingBindingRequests, 1)
+					failed := agent.findPair(a, remote)
+					agent.revokeConsent(failed)
+					checkLateConflict(t, agent, late, failed)
+					return
 				case "shared reader":
 					c := admit(second, 5003)
 					if c == nil {
@@ -168,6 +269,10 @@ func TestConsentPendingPairIdentity(t *testing.T) {
 					assert.True(t, agent.addRemoteCandidate(remote))
 					keep := send(b)
 					agent.revokeConsent(agent.findPair(a, remote))
+					if capabilityErr != nil {
+						assert.Empty(t, agent.pendingBindingRequests)
+						return
+					}
 					if !assert.Len(t, agent.pendingBindingRequests, 1) {
 						return
 					}
@@ -188,6 +293,10 @@ func TestConsentPendingPairIdentity(t *testing.T) {
 					integrity, stun.Fingerprint)
 				agent.handleInbound(forbidden, &a.candidateBase, remote.addrPort())
 				assert.Equal(t, CandidatePairStateFailed, agent.findPair(a, remote).state)
+				if capabilityErr != nil {
+					assert.Empty(t, agent.pendingBindingRequests)
+					return
+				}
 				if !assert.Len(t, agent.pendingBindingRequests, 1) {
 					return
 				}
@@ -197,6 +306,9 @@ func TestConsentPendingPairIdentity(t *testing.T) {
 				assert.Equal(t, uint64(1), agent.findPair(b, remote).ResponsesReceived())
 				assert.Empty(t, agent.pendingBindingRequests)
 			})
+			if capabilityErr != nil && (scenario == "independent" || scenario == "replacement" || scenario == "unidentified") {
+				t.Skipf("baseline cleanup checked, positive retention unavailable: %v", capabilityErr)
+			}
 		})
 	}
 }

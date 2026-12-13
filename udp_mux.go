@@ -32,8 +32,9 @@ type UDPMux interface {
 
 // UDPMuxDefault is an implementation of the interface.
 type UDPMuxDefault struct {
-	params        UDPMuxParams
-	udpConnString string
+	params          UDPMuxParams
+	udpConnString   string
+	eligibleBinding netip.AddrPort // Immutable constructor observation. Zero means unknown.
 
 	closedChan chan struct{}
 	closeOnce  sync.Once
@@ -130,6 +131,7 @@ func newUDPMuxDefault(params UDPMuxParams) *UDPMuxDefault {
 	mux := &UDPMuxDefault{
 		addressMap:      map[netip.AddrPort]*udpMuxedConn{},
 		params:          params,
+		eligibleBinding: observeUDPBinding(params.UDPConn),
 		udpConnString:   params.UDPConn.LocalAddr().String(),
 		connsIPv4:       make(map[string]*udpMuxedConn),
 		connsIPv6:       make(map[string]*udpMuxedConn),
@@ -744,20 +746,54 @@ func hostUDPListener(conn net.PacketConn) *UDPMuxDefault {
 	return registration.params.Mux
 }
 
-// specificUDPBinding returns an invalid endpoint for opaque or ambiguous listeners.
-func (m *UDPMuxDefault) specificUDPBinding(network NetworkType) netip.AddrPort {
-	if m == nil || !network.IsUDP() {
-		return netip.AddrPort{}
-	}
-	socket, ok := m.params.UDPConn.(*net.UDPConn)
+// observeUDPBinding assumes ordinary local routing and stable interface assignment
+// from bind through use. It cannot reconstruct earlier bind state, policy routing
+// differences, or changes made by callers to sockets or address objects.
+func observeUDPBinding(conn net.PacketConn) netip.AddrPort {
+	socket, ok := conn.(*net.UDPConn)
 	if !ok || socket == nil || socket.RemoteAddr() != nil {
 		return netip.AddrPort{}
 	}
 	bound := canonicalAddrPort(netAddrToAddrPort(socket.LocalAddr()))
 	ip := bound.Addr()
 	unicast := ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
-	if bound.Port() == 0 || ip.Is4() != network.IsIPv4() || !unicast {
+	if bound.Port() == 0 || !unicast || (ip.Is4() && !localIPv4Binding(socket, ip)) {
 		return netip.AddrPort{}
 	}
 	return bound
+}
+
+// specificUDPBinding never queries the routing table on the Agent loop.
+func (m *UDPMuxDefault) specificUDPBinding(network NetworkType) netip.AddrPort {
+	if m == nil || !network.IsUDP() {
+		return netip.AddrPort{}
+	}
+	bound := m.eligibleBinding
+	if !bound.IsValid() || bound.Addr().Is4() != network.IsIPv4() {
+		return netip.AddrPort{}
+	}
+	socket, ok := m.params.UDPConn.(*net.UDPConn)
+	if !ok || socket == nil || socket.RemoteAddr() != nil || !addrPortEqual(bound, netAddrToAddrPort(socket.LocalAddr())) {
+		return netip.AddrPort{}
+	}
+	return bound
+}
+
+// assignedIPv4 compares the assigned address itself, never subnet membership.
+func assignedIPv4(ip netip.Addr, addresses []net.Addr) bool {
+	for _, addr := range addresses {
+		var raw net.IP
+		switch a := addr.(type) {
+		case *net.IPNet:
+			raw = a.IP
+		case *net.IPAddr:
+			raw = a.IP
+		default:
+			continue
+		}
+		if assigned, ok := netip.AddrFromSlice(raw); ok && assigned.Unmap() == ip {
+			return true
+		}
+	}
+	return false
 }
