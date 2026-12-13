@@ -535,6 +535,10 @@ func (a *Agent) updateConnectionState(newState ConnectionState) {
 	case ConnectionStateFailed:
 		// Connection has gone to failed, release all gathered candidates
 		a.removeUfragFromMux()
+		// Only the full controlled selector can have pending numbered checks.
+		if selector, ok := a.getSelector().(*controlledSelector); ok {
+			clear(selector.pendingNumbers)
+		}
 		a.checklist = make([]*CandidatePair, 0)
 		a.pairsByID = make(map[uint64]*CandidatePair)
 		a.pendingBindingRequests = make([]bindingRequest, 0)

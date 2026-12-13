@@ -286,13 +286,18 @@ func (s *controllingSelector) checkForAutomaticRenomination() {
 }
 
 type controlledSelector struct {
-	agent          *Agent
-	log            logging.LeveledLogger
-	lastNomination *uint32 // For renomination: tracks highest nomination value seen
+	agent             *Agent
+	log               logging.LeveledLogger
+	lastNomination    *uint32 // Highest admitted value, possibly still waiting for a check.
+	appliedNomination *uint32
+	pendingNumbers    map[uint64]*uint32 // Pair ID survives same-address remote replacement.
 }
 
 func (s *controlledSelector) Start() {
 	s.lastNomination = nil
+	s.appliedNomination = nil
+	s.pendingNumbers = make(map[uint64]*uint32)
+	s.clearOrdinaryNominations()
 }
 
 func (s *controlledSelector) PendingNomination() *atomic.Pointer[pendingNomination] {
@@ -321,29 +326,23 @@ func (s *controlledSelector) shouldAcceptNomination(nominationValue *uint32) boo
 	return false
 }
 
-// shouldSwitchSelectedPair determines if we should switch to a new nominated pair.
-// Returns true if the switch should occur, false otherwise.
-func (s *controlledSelector) shouldSwitchSelectedPair(pair, selectedPair *CandidatePair, nominationValue *uint32) bool {
-	switch {
-	case selectedPair == nil:
-		// No current selection, accept the nomination
-		return true
-	case selectedPair == pair:
-		// Same pair, no change needed
-		return false
-	case nominationValue != nil:
-		// Renomination is in use (nomination value present)
-		// Accept the switch based on nomination value alone, not priority
-		// The shouldAcceptNomination check already validated this is a valid renomination
-		s.log.Debugf("Accepting renomination to pair %s (nomination value: %d)", pair, *nominationValue)
-
-		return true
+// A lower choice can carry traffic while a newer one waits for validation.
+// Even a confirmation of the selected pair advances the applied order.
+func (s *controlledSelector) applyNumber(pair *CandidatePair, number *uint32) {
+	if s.appliedNomination != nil && *number <= *s.appliedNomination {
+		return
 	}
+	s.appliedNomination = number
+	s.clearOrdinaryNominations()
+	if s.agent.getSelectedPair() != pair {
+		s.agent.setSelectedPair(pair)
+	}
+}
 
-	// Standard ICE nomination without renomination - apply priority rules
-	// Only switch if we don't check priority, OR new pair has strictly higher priority
-	return !s.agent.needsToCheckPriorityOnNominated() ||
-		selectedPair.priority() < pair.priority()
+func (s *controlledSelector) clearOrdinaryNominations() {
+	for _, pair := range s.agent.checklist {
+		pair.nominateOnBindingSuccess = false
+	}
 }
 
 func (s *controlledSelector) ContactCandidates() {
@@ -397,7 +396,12 @@ func (s *controlledSelector) HandleSuccessResponse(
 
 	pair.state = CandidatePairStateSucceeded
 	s.log.Tracef("Found valid candidate pair: %s", pair)
+	if number := s.pendingNumbers[pair.id]; number != nil {
+		delete(s.pendingNumbers, pair.id)
+		s.applyNumber(pair, number)
+	}
 	if pair.nominateOnBindingSuccess {
+		pair.nominateOnBindingSuccess = false
 		if selectedPair := s.agent.getSelectedPair(); selectedPair == nil ||
 			(selectedPair != pair &&
 				(!s.agent.needsToCheckPriorityOnNominated() || selectedPair.priority() <= pair.priority())) {
@@ -450,13 +454,15 @@ func (s *controlledSelector) HandleBindingRequest(message *stun.Message, local, 
 		}
 
 		if pair.state == CandidatePairStateSucceeded {
-			selectedPair := s.agent.getSelectedPair()
-			if s.shouldSwitchSelectedPair(pair, selectedPair, nominationValue) {
-				s.log.Tracef("Accepting nomination for pair %s", pair)
+			selected := s.agent.getSelectedPair()
+			if nominationValue != nil {
+				s.applyNumber(pair, nominationValue)
+			} else if selected == nil || (selected != pair &&
+				(!s.agent.needsToCheckPriorityOnNominated() || selected.priority() < pair.priority())) {
 				s.agent.setSelectedPair(pair)
-			} else {
-				s.log.Tracef("Ignore nominate new pair %s, already nominated pair %s", pair, selectedPair)
 			}
+		} else if nominationValue != nil {
+			s.pendingNumbers[pair.id] = nominationValue
 		} else {
 			// If the received Binding request triggered a new check to be
 			// enqueued in the triggered-check queue (Section 7.3.1.4), once the
