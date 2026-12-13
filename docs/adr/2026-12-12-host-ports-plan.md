@@ -8,8 +8,8 @@ Preserve distinct advertised ports only when gathering can establish that the or
 
 | Slice | Disposition | Delivers | Blocked by | Temporary seam |
 |---|---|---|---|---|
-| W2 | Rework [#55](https://github.com/the-sarge/ice/issues/55) in [draft PR #56](https://github.com/the-sarge/ice/pull/56) | Preserve sibling checks when consent is revoked | None | None |
-| W1 | Rework [#36](https://github.com/the-sarge/ice/issues/36) in [draft PR #46](https://github.com/the-sarge/ice/pull/46) | Distinct advertised ports for independent listeners | W2 | None |
+| W2 | Complete [#55](https://github.com/the-sarge/ice/issues/55) in [PR #56](https://github.com/the-sarge/ice/pull/56) | Preserve sibling checks when consent is revoked | None | None |
+| W1 | Rework [#36](https://github.com/the-sarge/ice/issues/36) in [draft PR #46](https://github.com/the-sarge/ice/pull/46) | Distinct advertised ports for independent listeners | None | None |
 
 ## W2. Preserve sibling checks when consent is revoked
 
@@ -57,9 +57,9 @@ In routine Linux suites, including race runs, allow a logged skip only of assert
 
 ### Acceptance criteria for W2
 
-- [ ] Revoking an unselected pair retires its remaining identified checks and preserves identified live sibling checks at equal endpoints only with a unique remote and provably independent bindings across the entire admitted group, including across same-address remote replacement.
-- [ ] The shared projection excludes directed broadcast and unknown IPv4 bindings. On the designated capable Linux host, 127.0.0.1 and 127.0.0.2 qualify with positive local route evidence. Classification failure leaves ordinary mux operation intact.
-- [ ] Any matching remote alias or shared local reader, unproved paths and unidentified requests retain endpoint cleanup. Selected-pair failure, reset, response matching and consent policy remain unchanged.
+- [x] Revoking an unselected pair retires its remaining identified checks and preserves identified live sibling checks at equal endpoints only with a unique remote and provably independent bindings across the entire admitted group, including across same-address remote replacement.
+- [x] The shared projection excludes directed broadcast and unknown IPv4 bindings. On the designated capable Linux host, 127.0.0.1 and 127.0.0.2 qualify with positive local route evidence. Classification failure leaves ordinary mux operation intact.
+- [x] Any matching remote alias or shared local reader, unproved paths and unidentified requests retain endpoint cleanup. Selected-pair failure, reset, response matching and consent policy remain unchanged.
 
 ### Validation for W2
 
@@ -71,7 +71,7 @@ go test -v . -run '^Test(ConsentPendingPairIdentity|ConsentRevocationIsPairScope
 
 ## W1. Keep distinct advertised ports on shared UDP hosts
 
-**Blocked by W2.** Different numeric public ports can share the same resolved public IP and original port. Independent receive queues do not distinguish those endpoints during pending cleanup. Merge W2 first to protect independent checks when the whole endpoint group is unambiguous. Ambiguous groups retain endpoint cleanup and can lose a sibling check. W1 adds no transaction state.
+**W2 prerequisite satisfied.** Different numeric public ports can share the same resolved public IP and original port. Independent receive queues do not distinguish those endpoints during pending cleanup. W2 protects independent checks when the whole endpoint group is unambiguous. Ambiguous groups retain endpoint cleanup and can lose a sibling check. W1 adds no transaction state.
 
 **Current shape.** At ae517f2, gather.go:756–866 compares network, advertised address, original port and location flag within one pass. It checks duplicates before acquiring a handle, then rewrites the port at gather.go:448–457. Two independent listeners on one port mapped to the same public IP with ports 4321 and 4322 lose the second proposal in either order. The mapper already owns precedence and fallback (address_rewrite_rule.go:294–326). Candidate equality includes resolved transport and advertised values (candidate_base.go:620–640).
 
@@ -140,4 +140,4 @@ GOOS=js GOARCH=wasm go test -c -o /dev/null .
 
 ## Operating discipline
 
-The shared review-loop and contract-closure protocols supplied by `$implement-architecture-slice` govern representation, evidence, accepted finding families, review and verification stops and scoped re-audit. No `Review-loop exception:` entry applies. Use the shared design-cost reference during re-audit. For W2 resume [PR #56](https://github.com/the-sarge/ice/pull/56) in one implementation context. Preserve preparation and initial review. Reconcile the base and refresh committed completion and frontier edits against this plan. Repair C-001 and verify the pushed head against the source run linked in the PR decision before the owed replacement. Do not reset review history. For W1 preserve the existing preparation and initial review of [PR #46](https://github.com/the-sarge/ice/pull/46), address both open findings under this revision, verify against the source review and complete the owed replacement. One initial review and at most one ordinary replacement. Record the base-update review decision. Run `task preflight` against the live base on the final pushed head. Require same-head post-ready `ci-required`, diagnose failures before reruns and follow the shared merge procedure. After merge write the dev-journal completion account, reconcile child, parent and program pointers, then complete the matching OmniFocus task.
+The shared review-loop and contract-closure protocols supplied by `$implement-architecture-slice` govern representation, evidence, accepted finding families, review and verification stops and scoped re-audit. No `Review-loop exception:` entry applies. Use the shared design-cost reference during re-audit. See the [W2 review history for PR #56](https://github.com/the-sarge/ice/pull/56#issuecomment-7668636107). For W1 preserve the existing preparation and initial review of [PR #46](https://github.com/the-sarge/ice/pull/46), address both open findings under this revision, verify against the source review and complete the owed replacement. One initial review and at most one ordinary replacement. Record the base-update review decision. Run `task preflight` against the live base on the final pushed head. Require same-head post-ready `ci-required`, diagnose failures before reruns and follow the shared merge procedure. After merge write the dev-journal completion account, reconcile child, parent and program pointers, then complete the matching OmniFocus task.
