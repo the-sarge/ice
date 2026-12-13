@@ -9,7 +9,7 @@ Preserve distinct advertised ports only when gathering can establish that the or
 | Slice | Disposition | Delivers | Blocked by | Temporary seam |
 |---|---|---|---|---|
 | W2 | Complete [#55](https://github.com/the-sarge/ice/issues/55) in [PR #56](https://github.com/the-sarge/ice/pull/56) | Preserve sibling checks when consent is revoked | None | None |
-| W1 | Rework [#36](https://github.com/the-sarge/ice/issues/36) in [draft PR #46](https://github.com/the-sarge/ice/pull/46) | Distinct advertised ports for independent listeners | None | None |
+| W1 | Complete [#36](https://github.com/the-sarge/ice/issues/36) in [PR #46](https://github.com/the-sarge/ice/pull/46) | Distinct advertised ports for independent listeners | None | None |
 
 ## W2. Preserve sibling checks when consent is revoked
 
@@ -123,11 +123,11 @@ For extra proposals only, prepare the candidate with the existing constructor be
 
 ### Acceptance criteria for W1
 
-- [ ] On a fully proved topology with idle children both listener orders publish 4321 and 4322 for proven independent sockets with a single family-compatible numeric output each and no competing alias, and each sends through its corresponding original listener.
-- [ ] An optional acquisition requires an idle child across all registration keys and proof that no matching admitted sender can use that listener, even after detachment. An unavailable extra route leaves later gathering intact. Ordinary acquisition and error handling stay unchanged.
-- [ ] A shared or opaque collision retains the first successful mapping without opening an extra handle. An unproved unicast binding, any opaque, nested or wildcard child or multiple owners of a bound endpoint disable expansion across that mux. A multi-output listener never participates in a split.
-- [ ] Distinct original ports remain distinct. True duplicates open once. Admission failure retains existing cleanup and does not suppress the next proposal.
-- [ ] Native fixtures do not break JavaScript test compilation. No change to transaction, consent, nomination or public interface behavior.
+- [x] On a fully proved topology with idle children both listener orders publish 4321 and 4322 for proven independent sockets with a single family-compatible numeric output each and no competing alias, and each sends through its corresponding original listener.
+- [x] An optional acquisition requires an idle child across all registration keys and proof that no matching admitted sender can use that listener, even after detachment. An unavailable extra route leaves later gathering intact. Ordinary acquisition and error handling stay unchanged.
+- [x] A shared or opaque collision retains the first successful mapping without opening an extra handle. An unproved unicast binding, any opaque, nested or wildcard child or multiple owners of a bound endpoint disable expansion across that mux. A multi-output listener never participates in a split.
+- [x] Distinct original ports remain distinct. True duplicates open once. Admission failure retains existing cleanup and does not suppress the next proposal.
+- [x] Native fixtures do not break JavaScript test compilation. No change to transaction, consent, nomination or public interface behavior.
 
 ### Validation for W1
 
@@ -140,4 +140,4 @@ GOOS=js GOARCH=wasm go test -c -o /dev/null .
 
 ## Operating discipline
 
-The shared review-loop and contract-closure protocols supplied by `$implement-architecture-slice` govern representation, evidence, accepted finding families, review and verification stops and scoped re-audit. No `Review-loop exception:` entry applies. Use the shared design-cost reference during re-audit. See the [W2 review history for PR #56](https://github.com/the-sarge/ice/pull/56#issuecomment-7668636107). For W1 preserve the existing preparation and initial review of [PR #46](https://github.com/the-sarge/ice/pull/46), address both open findings under this revision, verify against the source review and complete the owed replacement. One initial review and at most one ordinary replacement. Record the base-update review decision. Run `task preflight` against the live base on the final pushed head. Require same-head post-ready `ci-required`, diagnose failures before reruns and follow the shared merge procedure. After merge write the dev-journal completion account, reconcile child, parent and program pointers, then complete the matching OmniFocus task.
+The shared review-loop and contract-closure protocols supplied by `$implement-architecture-slice` govern representation, evidence, accepted finding families, review and verification stops and scoped re-audit. No `Review-loop exception:` entry applies. Use the shared design-cost reference during re-audit. See the [W2 review history for PR #56](https://github.com/the-sarge/ice/pull/56#issuecomment-7668636107). See the [W1 review history for PR #46](https://github.com/the-sarge/ice/pull/46#issuecomment-7664584876). One initial review and at most one ordinary replacement. Record the base-update review decision. Run `task preflight` against the live base on the final pushed head. Require same-head post-ready `ci-required`, diagnose failures before reruns and follow the shared merge procedure. After merge write the dev-journal completion account, reconcile child, parent and program pointers, then complete the matching OmniFocus task.

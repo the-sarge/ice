@@ -203,6 +203,10 @@ func (m *UDPMuxDefault) GetListenAddresses() []net.Addr {
 // is a refcounted — repeat calls return connection with increased refcount, so
 // the connection's Close method should be called for each GetConn call to avoid leaks.
 func (m *UDPMuxDefault) GetConn(ufrag string, addr net.Addr) (net.PacketConn, error) {
+	return m.acquireConn(ufrag, addr, false)
+}
+
+func (m *UDPMuxDefault) acquireConn(ufrag string, addr net.Addr, requireIdle bool) (net.PacketConn, error) {
 	// don't check addr for mux using unspecified address
 	if !m.isUnspecified && m.udpConnString != addr.String() {
 		return nil, errInvalidAddress
@@ -218,6 +222,12 @@ func (m *UDPMuxDefault) GetConn(ufrag string, addr net.Addr) (net.PacketConn, er
 
 	if m.IsClosed() {
 		return nil, io.ErrClosedPipe
+	}
+
+	// A different ufrag can also learn the peer route. Check the whole
+	// listener while holding the same lock used to create the registration.
+	if requireIdle && (len(m.connsIPv4) != 0 || len(m.connsIPv6) != 0 || len(m.addressMap) != 0) {
+		return nil, errNoUDPMuxAvailable
 	}
 
 	muxedConn, ok := m.getConn(ufrag, isIPv6)
