@@ -629,10 +629,10 @@ func (m *UDPMuxDefault) connWorker() {
 	buf := make([]byte, receiveMTU)
 	for {
 		n, srcAddrPort, srcUDPAddr, err := m.readFromUDPConn(buf)
-		if m.IsClosed() {
-			return
-		} else if err != nil {
+		if err != nil {
 			switch {
+			case m.IsClosed():
+				return
 			case os.IsTimeout(err):
 				continue
 			case errors.Is(err, errFailedToCastUDPAddr):
@@ -648,10 +648,15 @@ func (m *UDPMuxDefault) connWorker() {
 
 		srcAddr := canonicalAddrPort(srcAddrPort)
 
-		// If we have already seen this address dispatch to the appropriate destination
+		// Observe shutdown and the route together. Clearing the table on close
+		// must not turn learned traffic into an unhandled packet.
 		m.routesMu.RLock()
+		closed := m.IsClosed()
 		destinationConn := m.addressMap[srcAddr]
 		m.routesMu.RUnlock()
+		if closed {
+			return
+		}
 
 		// If we haven't seen this address before but is a STUN packet lookup by ufrag
 		if destinationConn == nil && stun.IsMessage(buf[:n]) {
