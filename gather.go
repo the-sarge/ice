@@ -699,8 +699,10 @@ func (a *Agent) gatherCandidatesLocal(ctx context.Context, config *gatherConfig,
 
 					candidateHost, err := NewCandidateHost(&hostConfig)
 
-					if err == nil && mdnsMode == MulticastDNSModeQueryAndGather {
-						err = candidateHost.setIPAddr(addr)
+					// Direct hosts retain their resolved transport even when a masked name
+					// or an IPv6 zone ending in .local or .invalid looks like a hostname.
+					if err == nil && candidateHost.addr() == nil {
+						err = candidateHost.setIPAddr(mappedIP)
 					}
 
 					if err != nil {

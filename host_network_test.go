@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/pion/transport/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -124,6 +125,22 @@ func TestHostNetworkEligibility(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, stored, 2)
 		assert.ElementsMatch(t, []string{first[0].ID(), second[0].ID()}, []string{stored[0].ID(), stored[1].ID()})
+	})
+
+	t.Run("IPv6 zone ending in .local remains a literal", func(t *testing.T) {
+		iface := transport.NewInterface(net.Interface{Index: 1, Name: "lan.local", Flags: net.FlagUp})
+		iface.AddAddress(&net.IPNet{IP: net.ParseIP("fe80::1"), Mask: net.CIDRMask(64, 128)})
+		network := &fixedInterfacesNet{Net: newHostGatherNet(nil), list: []*transport.Interface{iface}}
+		agent, err := NewAgent(WithNet(network), WithTCPMux(&boundTCPMux{}), WithMulticastDNSMode(MulticastDNSModeDisabled))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, agent.Close()) })
+
+		delivered := gatherAndCollectCandidates(t, agent, WithCandidateTypes([]CandidateType{CandidateTypeHost}), WithNetworkTypes([]NetworkType{NetworkTypeTCP6}))
+		assert.Empty(t, delivered, "link-local hosts stay hidden")
+		stored := agent.GetLocalCandidatesStats()
+		require.Len(t, stored, 1)
+		assert.Equal(t, "fe80::1%lan.local", stored[0].IP)
+		assert.Equal(t, NetworkTypeTCP6, stored[0].NetworkType)
 	})
 
 	t.Run("masked listeners share a name and port", func(t *testing.T) {
