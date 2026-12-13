@@ -91,6 +91,11 @@ type tcpPacketConn struct {
 	wg         sync.WaitGroup
 	closedChan chan struct{}
 	closeOnce  sync.Once
+
+	// The mux owns the registration and guards aliveTimer with its lock.
+	mux        *TCPMuxDefault
+	ufrag      string
+	key        tcpLocalKey
 	aliveTimer *time.Timer
 
 	// refs counts outstanding sharedPacketConn wrappers handed out by the mux.
@@ -104,15 +109,14 @@ type streamingPacket struct {
 }
 
 type tcpPacketParams struct {
-	ReadBuffer    int
-	LocalAddr     net.Addr
-	Logger        logging.LeveledLogger
-	WriteBuffer   int
-	AliveDuration time.Duration
+	ReadBuffer  int
+	LocalAddr   net.Addr
+	Logger      logging.LeveledLogger
+	WriteBuffer int
 }
 
 func newTCPPacketConn(params tcpPacketParams) *tcpPacketConn {
-	packet := &tcpPacketConn{
+	return &tcpPacketConn{
 		params: &params,
 
 		conns: map[string]net.Conn{},
@@ -120,23 +124,6 @@ func newTCPPacketConn(params tcpPacketParams) *tcpPacketConn {
 		recvChan:   make(chan streamingPacket, params.ReadBuffer),
 		closedChan: make(chan struct{}),
 	}
-
-	if params.AliveDuration > 0 {
-		packet.aliveTimer = time.AfterFunc(params.AliveDuration, func() {
-			packet.params.Logger.Warn("close tcp packet conn by alive timeout")
-			_ = packet.Close()
-		})
-	}
-
-	return packet
-}
-
-func (t *tcpPacketConn) ClearAliveTimer() {
-	t.mu.Lock()
-	if t.aliveTimer != nil {
-		t.aliveTimer.Stop()
-	}
-	t.mu.Unlock()
 }
 
 func (t *tcpPacketConn) AddConn(conn net.Conn, firstPacketData []byte) error {
@@ -312,9 +299,6 @@ func (t *tcpPacketConn) Close() error {
 	t.closeOnce.Do(func() {
 		close(t.closedChan)
 		shouldCloseRecvChan = true
-		if t.aliveTimer != nil {
-			t.aliveTimer.Stop()
-		}
 	})
 
 	for _, conn := range t.conns {

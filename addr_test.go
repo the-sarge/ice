@@ -206,3 +206,27 @@ func TestIPAddressPrecedence(t *testing.T) {
 	require.Equal(t, uint8(addrPrecedenceIPv4), ipAddressPrecedence(netip.Addr{}, NetworkTypeUDP4))
 	require.Equal(t, uint8(addrPrecedenceIPv6), ipAddressPrecedence(netip.Addr{}, NetworkTypeTCP6))
 }
+
+func TestParseAddrFromIfaceMask(t *testing.T) {
+	parse := func(ip string, mask net.IPMask) (netip.Addr, error) {
+		addr, _, _, err := parseAddrFromIface(&net.IPNet{IP: net.ParseIP(ip), Mask: mask}, "eth0")
+
+		return addr, err
+	}
+
+	const mapped = "::ffff:192.0.2.10"
+	ipv4, err := parse(mapped, net.CIDRMask(24, 32))
+	require.NoError(t, err)
+	require.Equal(t, netip.MustParseAddr("192.0.2.10"), ipv4)
+
+	_, err = parse(mapped, net.CIDRMask(120, 128))
+	require.Error(t, err)
+
+	global, err := parse("2001:db8::1", net.CIDRMask(64, 128))
+	require.NoError(t, err)
+	require.Equal(t, netip.MustParseAddr("2001:db8::1"), global)
+
+	local, err := parse("fe80::1", net.CIDRMask(64, 128))
+	require.NoError(t, err)
+	require.Equal(t, netip.MustParseAddr("fe80::1%eth0"), local)
+}

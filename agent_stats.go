@@ -14,40 +14,7 @@ func (a *Agent) GetCandidatePairsStats() []CandidatePairStats {
 	err := a.loop.Run(a.loop, func(_ context.Context) {
 		result := make([]CandidatePairStats, 0, len(a.checklist))
 		for _, cp := range a.checklist {
-			stat := CandidatePairStats{
-				Timestamp:                     time.Now(),
-				LocalCandidateID:              cp.Local.ID(),
-				RemoteCandidateID:             cp.Remote.ID(),
-				State:                         cp.state,
-				Nominated:                     cp.nominated,
-				PacketsSent:                   cp.PacketsSent(),
-				PacketsReceived:               cp.PacketsReceived(),
-				BytesSent:                     cp.BytesSent(),
-				BytesReceived:                 cp.BytesReceived(),
-				LastPacketSentTimestamp:       cp.LastPacketSentAt(),
-				LastPacketReceivedTimestamp:   cp.LastPacketReceivedAt(),
-				FirstRequestTimestamp:         cp.FirstRequestSentAt(),
-				LastRequestTimestamp:          cp.LastRequestSentAt(),
-				FirstResponseTimestamp:        cp.FirstResponseReceivedAt(),
-				LastResponseTimestamp:         cp.LastResponseReceivedAt(),
-				FirstRequestReceivedTimestamp: cp.FirstRequestReceivedAt(),
-				LastRequestReceivedTimestamp:  cp.LastRequestReceivedAt(),
-
-				TotalRoundTripTime:   cp.TotalRoundTripTime(),
-				CurrentRoundTripTime: cp.CurrentRoundTripTime(),
-				// AvailableOutgoingBitrate float64
-				// AvailableIncomingBitrate float64
-				// CircuitBreakerTriggerCount uint32
-				RequestsReceived:  cp.RequestsReceived(),
-				RequestsSent:      cp.RequestsSent(),
-				ResponsesReceived: cp.ResponsesReceived(),
-				ResponsesSent:     cp.ResponsesSent(),
-				// RetransmissionsReceived uint64
-				// RetransmissionsSent uint64
-				// ConsentRequestsSent uint64
-				// ConsentExpiredTimestamp time.Time
-			}
-			result = append(result, stat)
+			result = append(result, candidatePairStats(cp))
 		}
 		res = result
 	})
@@ -72,35 +39,7 @@ func (a *Agent) GetSelectedCandidatePairStats() (CandidatePairStats, bool) {
 		}
 
 		isAvailable = true
-		res = CandidatePairStats{
-			Timestamp:                   time.Now(),
-			LocalCandidateID:            sp.Local.ID(),
-			RemoteCandidateID:           sp.Remote.ID(),
-			State:                       sp.state,
-			Nominated:                   sp.nominated,
-			PacketsSent:                 sp.PacketsSent(),
-			PacketsReceived:             sp.PacketsReceived(),
-			BytesSent:                   sp.BytesSent(),
-			BytesReceived:               sp.BytesReceived(),
-			LastPacketSentTimestamp:     sp.LastPacketSentAt(),
-			LastPacketReceivedTimestamp: sp.LastPacketReceivedAt(),
-			// FirstRequestTimestamp time.Time
-			// LastRequestTimestamp time.Time
-			// LastResponseTimestamp time.Time
-			TotalRoundTripTime:   sp.TotalRoundTripTime(),
-			CurrentRoundTripTime: sp.CurrentRoundTripTime(),
-			// AvailableOutgoingBitrate float64
-			// AvailableIncomingBitrate float64
-			// CircuitBreakerTriggerCount uint32
-			// RequestsReceived uint64
-			// RequestsSent uint64
-			ResponsesReceived: sp.ResponsesReceived(),
-			// ResponsesSent uint64
-			// RetransmissionsReceived uint64
-			// RetransmissionsSent uint64
-			// ConsentRequestsSent uint64
-			// ConsentExpiredTimestamp time.Time
-		}
+		res = candidatePairStats(sp)
 	})
 	if err != nil {
 		a.log.Errorf("Failed to get selected candidate pair stats: %v", err)
@@ -109,6 +48,35 @@ func (a *Agent) GetSelectedCandidatePairStats() (CandidatePairStats, bool) {
 	}
 
 	return res, isAvailable
+}
+
+// candidatePairStats reads the pair on the Agent loop.
+func candidatePairStats(cp *CandidatePair) CandidatePairStats {
+	return CandidatePairStats{
+		Timestamp:                     time.Now(),
+		LocalCandidateID:              cp.Local.ID(),
+		RemoteCandidateID:             cp.Remote.ID(),
+		State:                         cp.state,
+		Nominated:                     cp.nominated,
+		PacketsSent:                   cp.PacketsSent(),
+		PacketsReceived:               cp.PacketsReceived(),
+		BytesSent:                     cp.BytesSent(),
+		BytesReceived:                 cp.BytesReceived(),
+		LastPacketSentTimestamp:       cp.LastPacketSentAt(),
+		LastPacketReceivedTimestamp:   cp.LastPacketReceivedAt(),
+		FirstRequestTimestamp:         cp.FirstRequestSentAt(),
+		LastRequestTimestamp:          cp.LastRequestSentAt(),
+		FirstResponseTimestamp:        cp.FirstResponseReceivedAt(),
+		LastResponseTimestamp:         cp.LastResponseReceivedAt(),
+		FirstRequestReceivedTimestamp: cp.FirstRequestReceivedAt(),
+		LastRequestReceivedTimestamp:  cp.LastRequestReceivedAt(),
+		TotalRoundTripTime:            cp.TotalRoundTripTime(),
+		CurrentRoundTripTime:          cp.CurrentRoundTripTime(),
+		RequestsReceived:              cp.RequestsReceived(),
+		RequestsSent:                  cp.RequestsSent(),
+		ResponsesReceived:             cp.ResponsesReceived(),
+		ResponsesSent:                 cp.ResponsesSent(),
+	}
 }
 
 // GetLocalCandidatesStats returns a list of local candidates stats.

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pion/logging"
@@ -1522,6 +1523,71 @@ func TestCandidatePairsStats(t *testing.T) {
 	require.Equal(t, uint64(10), prflxPairStat.ResponsesReceived)
 }
 
+func TestSelectedPairCheckMeasurements(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agent, err := NewAgent(WithMulticastDNSMode(MulticastDNSModeDisabled))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, agent.Close()) }()
+
+		local := mustCandidateHost(t, &CandidateHostConfig{Network: "udp", Address: "192.0.2.1", Port: 5000, Component: 1})
+		remote := mustCandidateHost(t, &CandidateHostConfig{Network: "udp", Address: "192.0.2.2", Port: 5001, Component: 1})
+		pair := agent.addPair(local, remote)
+		agent.setSelectedPair(pair)
+
+		want := CandidatePairStats{
+			LocalCandidateID:  local.ID(),
+			RemoteCandidateID: remote.ID(),
+			State:             CandidatePairStateWaiting,
+			Nominated:         true,
+		}
+		checkViews := func() {
+			t.Helper()
+			all := agent.GetCandidatePairsStats()
+			require.Len(t, all, 1)
+			selected, ok := agent.GetSelectedCandidatePairStats()
+			require.True(t, ok)
+			for _, got := range []CandidatePairStats{all[0], selected} {
+				require.False(t, got.Timestamp.IsZero())
+				got.Timestamp = time.Time{}
+				require.Equal(t, want, got)
+			}
+		}
+		checkViews()
+
+		// Advance virtual time between events so each timestamp has a distinct value.
+		want.FirstRequestTimestamp = time.Now()
+		pair.UpdateRequestSent()
+		time.Sleep(time.Second)
+		want.FirstResponseTimestamp = time.Now()
+		for range 3 {
+			pair.UpdateRoundTripTime(time.Second)
+		}
+		time.Sleep(time.Second)
+		want.FirstRequestReceivedTimestamp = time.Now()
+		pair.UpdateRequestReceived()
+		pair.UpdateRequestReceived()
+		time.Sleep(time.Second)
+		want.LastRequestTimestamp = time.Now()
+		pair.UpdateRequestSent()
+		time.Sleep(time.Second)
+		want.LastResponseTimestamp = time.Now()
+		pair.UpdateRoundTripTime(2 * time.Second)
+		time.Sleep(time.Second)
+		want.LastRequestReceivedTimestamp = time.Now()
+		pair.UpdateRequestReceived()
+		pair.UpdateResponseSent()
+
+		want.RequestsSent = 2
+		want.RequestsReceived = 3
+		want.ResponsesSent = 1
+		want.ResponsesReceived = 4
+		want.CurrentRoundTripTime = 2
+		want.TotalRoundTripTime = 5
+		time.Sleep(time.Second)
+		checkViews()
+	})
+}
+
 func TestSelectedCandidatePairStats(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
@@ -1543,8 +1609,9 @@ func TestSelectedCandidatePairStats(t *testing.T) {
 	require.NoError(t, err)
 
 	// no selected pair, should return not available
-	_, ok := agent.GetSelectedCandidatePairStats()
+	empty, ok := agent.GetSelectedCandidatePairStats()
 	require.False(t, ok)
+	require.Empty(t, empty)
 
 	// add pair and populate some RTT stats
 	candidatePair := agent.findPair(hostLocal, srflxRemote)
@@ -2745,7 +2812,16 @@ func TestAcceptAggressiveNomination(t *testing.T) {
 			}()
 			require.NoError(t, bAgent.OnConnectionStateChange(bNotifier))
 
-			connect(t, aAgent, bAgent, cfg0GatherOptions, cfg1GatherOptions)
+			gatherAndExchangeCandidates(t, aAgent, bAgent, cfg0GatherOptions, cfg1GatherOptions)
+			// A check arriving before its signaled host can create a peer-reflexive pair
+			// whose priority survives host replacement. Admit every host before checks.
+			require.Eventually(t, func() bool {
+				aRemote, aErr := aAgent.GetRemoteCandidates()
+				bRemote, bErr := bAgent.GetRemoteCandidates()
+
+				return aErr == nil && bErr == nil && len(aRemote) == 3 && len(bRemote) == 1
+			}, time.Second, time.Millisecond)
+			connectGathered(t, aAgent, bAgent)
 
 			// Ensure pair selected
 			// Note: this assumes ConnectionStateConnected is thrown after selecting the final pair
@@ -2761,58 +2837,57 @@ func TestAcceptAggressiveNomination(t *testing.T) {
 			}
 
 			selectedCh := make(chan Candidate, 1)
-			var expectNewSelectedCandidate Candidate
 			err = aAgent.OnSelectedCandidatePairChange(func(_, remote Candidate) {
 				selectedCh <- remote
 			})
 			require.NoError(t, err)
-			var bcandidates []Candidate
-			bcandidates, err = bAgent.GetLocalCandidates()
+			bCandidates, err := bAgent.GetLocalCandidates()
 			require.NoError(t, err)
-			selectedPriority := aAgent.getSelectedPair().Remote.Priority()
-
-			for _, cand := range bcandidates {
-				if cand != bAgent.getSelectedPair().Local {
-					if expectNewSelectedCandidate == nil {
-					expected_change_priority:
-						for _, candidates := range aAgent.remoteCandidates {
-							for _, candidate := range candidates {
-								if candidate.Equal(cand) {
-									if tc.useHigherPriority {
-										candidate.(*CandidateHost).priorityOverride = selectedPriority + 1000
-									} else {
-										candidate.(*CandidateHost).priorityOverride = selectedPriority - 1000
-									}
-
-									break expected_change_priority
-								}
-							}
-						}
-						if tc.isExpectedToSwitch {
-							expectNewSelectedCandidate = cand
-						} else {
-							expectNewSelectedCandidate = aAgent.getSelectedPair().Remote
-						}
-					} else {
-						// a smaller change for other candidates other the new expected one
-					change_priority:
-						for _, candidates := range aAgent.remoteCandidates {
-							for _, candidate := range candidates {
-								if candidate.Equal(cand) {
-									if tc.useHigherPriority {
-										candidate.(*CandidateHost).priorityOverride = selectedPriority + 500
-									} else {
-										candidate.(*CandidateHost).priorityOverride = selectedPriority - 500
-									}
-
-									break change_priority
-								}
-							}
-						}
-					}
-					_, err = cand.writeTo(buildMsg(stun.ClassRequest, aAgent.localUfrag+":"+aAgent.remoteUfrag, aAgent.localPwd, cand.Priority()).Raw, bAgent.getSelectedPair().Remote)
-					require.NoError(t, err)
+			bSelected := bAgent.getSelectedPair()
+			var alternatives []Candidate
+			for _, cand := range bCandidates {
+				if cand != bSelected.Local {
+					alternatives = append(alternatives, cand)
 				}
+			}
+			require.Len(t, alternatives, 2)
+
+			selected := aAgent.getSelectedPair()
+			expectNewSelectedCandidate := selected.Remote
+			if tc.isExpectedToSwitch {
+				expectNewSelectedCandidate = alternatives[0]
+			}
+
+			// Set both priorities before either nomination can affect selection.
+			var pairPriorities []uint64
+			err = aAgent.loop.Run(aAgent.loop, func(_ context.Context) {
+				for i, cand := range alternatives {
+					pair := aAgent.findPair(selected.Local, cand)
+					if pair == nil {
+						return
+					}
+					delta := []uint32{1000, 500}[i]
+					priority := selected.Remote.Priority() - delta
+					if tc.useHigherPriority {
+						priority = selected.Remote.Priority() + delta
+					}
+					pair.Remote.(*CandidateHost).priorityOverride = priority
+					pairPriorities = append(pairPriorities, pair.priority())
+				}
+			})
+			require.NoError(t, err)
+			require.Len(t, pairPriorities, 2)
+			if tc.useHigherPriority {
+				require.Greater(t, pairPriorities[0], pairPriorities[1])
+				require.Greater(t, pairPriorities[1], selected.priority())
+			} else {
+				require.Less(t, pairPriorities[0], pairPriorities[1])
+				require.Less(t, pairPriorities[1], selected.priority())
+			}
+
+			for _, cand := range alternatives {
+				_, err = cand.writeTo(buildMsg(stun.ClassRequest, aAgent.localUfrag+":"+aAgent.remoteUfrag, aAgent.localPwd, cand.Priority()).Raw, bSelected.Remote)
+				require.NoError(t, err)
 			}
 
 			// Wait until either we observe the expected switch or the timeout elapses,

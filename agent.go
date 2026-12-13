@@ -33,6 +33,8 @@ import (
 )
 
 type bindingRequest struct {
+	// Stable across remote replacement. Only for revocation cleanup, never response matching.
+	pairID          uint64 // Zero when sent without a checklist pair.
 	timestamp       time.Time
 	transactionID   [stun.TransactionIDSize]byte
 	destination     netip.AddrPort
@@ -785,12 +787,71 @@ func (a *Agent) revokeConsent(pair *CandidatePair) {
 		delete(selector.pendingNumbers, pair.id)
 		pair.nominateOnBindingSuccess = false
 	}
+	readers := sync.OnceValue(func() map[*CandidateHost]bool {
+		return a.independentConsentReaders(pair)
+	})
 	a.pendingBindingRequests = slices.DeleteFunc(a.pendingBindingRequests, func(request bindingRequest) bool {
-		return responseSymmetric(&request, pair.Local, pair.Remote.addrPort())
+		if !responseSymmetric(&request, pair.Local, pair.Remote.addrPort()) {
+			return false
+		}
+		owner := a.pairsByID[request.pairID]
+		if request.pairID == 0 || owner == nil || owner.id != request.pairID || owner.consentRevoked ||
+			!responseSymmetric(&request, owner.Local, owner.Remote.addrPort()) || !owner.Remote.Equal(pair.Remote) {
+			return true
+		}
+		local, ok := owner.Local.(*CandidateHost)
+		revoked, _ := pair.Local.(*CandidateHost)
+		return !ok || local == revoked || !readers()[local]
 	})
 	if pair == a.getSelectedPair() {
 		a.updateConnectionState(ConnectionStateFailed)
 	}
+}
+
+// independentConsentReaders runs at most once per purge on the Agent loop. A late
+// role conflict can reach any admitted reader, even one without a pending
+// check. Ambiguous groups keep the original endpoint-wide cleanup.
+func (a *Agent) independentConsentReaders(pair *CandidatePair) map[*CandidateHost]bool {
+	revoked, ok := pair.Local.(*CandidateHost)
+	if !ok || pair.id == 0 || a.pairsByID[pair.id] != pair {
+		return nil
+	}
+	network := revoked.NetworkType()
+	found := false
+	for _, remote := range a.remoteCandidates[network] {
+		if addrPortEqual(remote.addrPort(), pair.Remote.addrPort()) {
+			if found || !pair.Remote.Equal(remote) {
+				return nil
+			}
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+
+	readers := make(map[*CandidateHost]bool)
+	owners := make(map[*UDPMuxDefault]bool)
+	endpoints := make(map[netip.AddrPort]bool)
+	for _, local := range a.localCandidates[network] {
+		if !addrPortEqual(local.addrPort(), revoked.addrPort()) {
+			continue
+		}
+		host, ok := local.(*CandidateHost)
+		if !ok {
+			return nil
+		}
+		owner := hostUDPListener(host.conn)
+		endpoint := owner.specificUDPBinding(network)
+		if !endpoint.IsValid() || owners[owner] || endpoints[endpoint] {
+			return nil
+		}
+		readers[host], owners[owner], endpoints[endpoint] = true, true, true
+	}
+	if !readers[revoked] {
+		return nil
+	}
+	return readers
 }
 
 // validateSelectedPair checks if the selected pair is (still) valid
@@ -1753,11 +1814,16 @@ func (a *Agent) sendBindingRequest(msg *stun.Message, local, remote Candidate) {
 	}
 
 	pair := a.findPair(local, remote)
-	if pair != nil && pair.consentRevoked {
-		return
+	var pairID uint64
+	if pair != nil {
+		if pair.consentRevoked {
+			return
+		}
+		pairID = pair.id
 	}
 	a.invalidatePendingBindingRequests(time.Now())
 	a.pendingBindingRequests = append(a.pendingBindingRequests, bindingRequest{
+		pairID:          pairID,
 		timestamp:       time.Now(),
 		transactionID:   msg.TransactionID,
 		destination:     remote.addrPort(),
