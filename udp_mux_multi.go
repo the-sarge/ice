@@ -58,8 +58,7 @@ func (m *MultiUDPMuxDefault) GetConn(ufrag string, addr net.Addr) (net.PacketCon
 	return mux.GetConn(ufrag, addr)
 }
 
-// RemoveConnByUfrag stops and removes the muxed packet connection
-// from all underlying UDPMux instances.
+// RemoveConnByUfrag forwards the removal request to each underlying UDP mux.
 func (m *MultiUDPMuxDefault) RemoveConnByUfrag(ufrag string) {
 	for _, mux := range m.muxes {
 		mux.RemoveConnByUfrag(ufrag)
