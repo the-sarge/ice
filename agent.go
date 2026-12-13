@@ -64,9 +64,10 @@ type Agent struct {
 	tieBreaker uint64
 	lite       bool
 
-	connectionState  ConnectionState
-	gatheringState   GatheringState
-	gatherGeneration uint64
+	connectionState   ConnectionState
+	checkingStartedAt time.Time
+	gatheringState    GatheringState
+	gatherGeneration  uint64
 
 	mDNSMode    MulticastDNSMode
 	mDNSName    string
@@ -428,7 +429,6 @@ func (a *Agent) startConnectivityChecks(isControlling bool, remoteUfrag, remoteP
 
 func (a *Agent) connectivityChecks() {
 	lastConnectionState := ConnectionState(0)
-	checkingDuration := time.Time{}
 	checkingTimeout := a.initialCheckingTimeout()
 	consentDeadline := time.Time{}
 
@@ -445,13 +445,13 @@ func (a *Agent) connectivityChecks() {
 				// In the future it may be restarted though
 				return
 			case ConnectionStateChecking:
-				// We have just entered checking for the first time so update our checking timer
-				if lastConnectionState != a.connectionState {
-					checkingDuration = time.Now()
+				// A restart may leave the state at Checking between cycles.
+				if lastConnectionState != a.connectionState || a.checkingStartedAt.IsZero() {
+					a.checkingStartedAt = time.Now()
 				}
 
 				// The initial checking deadline has elapsed, so set the connection to Failed.
-				if checkingTimeout != 0 && time.Since(checkingDuration) > checkingTimeout {
+				if checkingTimeout != 0 && time.Since(a.checkingStartedAt) > checkingTimeout {
 					a.updateConnectionState(ConnectionStateFailed)
 
 					return
