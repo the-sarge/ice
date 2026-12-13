@@ -54,7 +54,7 @@ go test -v . -run '^Test(ConsentPendingPairIdentity|ConsentRevocationIsPairScope
 
 ## W1. Keep distinct advertised ports on shared UDP hosts
 
-**Blocked by W2.** Different numeric public ports can share the same resolved public IP and original port. Independent receive queues do not distinguish those endpoints during pending cleanup. Merge W2 first to protect independent checks when the whole endpoint group is unambiguous. Ambiguous groups retain endpoint cleanup and can lose a sibling check. W1 adds no transaction state.
+**W2 prerequisite satisfied.** Different numeric public ports can share the same resolved public IP and original port. Independent receive queues do not distinguish those endpoints during pending cleanup. W2 protects independent checks when the whole endpoint group is unambiguous. Ambiguous groups retain endpoint cleanup and can lose a sibling check. W1 adds no transaction state.
 
 **Current shape.** At ae517f2, gather.go:756–866 compares network, advertised address, original port and location flag within one pass. It checks duplicates before acquiring a handle, then rewrites the port at gather.go:448–457. Two independent listeners on one port mapped to the same public IP with ports 4321 and 4322 lose the second proposal in either order. The mapper already owns precedence and fallback (address_rewrite_rule.go:294–326). Candidate equality includes resolved transport and advertised values (candidate_base.go:620–640).
 

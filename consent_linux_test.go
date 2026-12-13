@@ -88,11 +88,18 @@ func TestConsentPendingPairIdentity(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			first := consentListener(t, "127.0.0.1", 0)
 			second := consentListener(t, "127.0.0.2", int(netAddrToAddrPort(first.LocalAddr()).Port()))
+			hostRemote, err := NewCandidateHost(&CandidateHostConfig{
+				Network: "udp", Address: "127.0.0.3", Port: 12350, Component: 1,
+			})
+			require.NoError(t, err)
+			var remote Candidate = hostRemote
+			if scenario == "replacement" {
+				remote, err = NewCandidatePeerReflexive(&CandidatePeerReflexiveConfig{
+					Network: "udp", Address: hostRemote.Address(), Port: hostRemote.Port(), Component: 1,
+				})
+				require.NoError(t, err)
+			}
 			consentAgent(t, func(agent *Agent) {
-				var remote Candidate = newHostRemote(t)
-				if scenario == "replacement" {
-					remote = newPrflxRemote(t)
-				}
 				if scenario != "unidentified" {
 					assert.True(t, agent.addRemoteCandidate(remote))
 				}
@@ -139,7 +146,13 @@ func TestConsentPendingPairIdentity(t *testing.T) {
 						return
 					}
 					assert.True(t, agent.addRemoteCandidate(alias))
-					unrelated := newPrflxRemote(t)
+					unrelated, err := NewCandidateHost(&CandidateHostConfig{
+						Network: "udp", Address: "127.0.0.4", Port: 19217, Component: 1,
+					})
+					if err != nil {
+						t.Error(err)
+						return
+					}
 					assert.True(t, agent.addRemoteCandidate(unrelated))
 					keep := sendConsentCheck(agent, b, unrelated)
 					send(a)
@@ -166,16 +179,9 @@ func TestConsentPendingPairIdentity(t *testing.T) {
 				sibling := send(b)
 				if scenario == "replacement" {
 					old := agent.findPair(b, remote)
-					host, err := NewCandidateHost(&CandidateHostConfig{
-						Network: "udp", Address: remote.Address(), Port: remote.Port(), Component: 1,
-					})
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					assert.True(t, agent.addRemoteCandidate(host))
-					assert.NotSame(t, old, agent.findPair(b, host))
-					remote = host
+					assert.True(t, agent.addRemoteCandidate(hostRemote))
+					assert.NotSame(t, old, agent.findPair(b, hostRemote))
+					remote = hostRemote
 				}
 				integrity := stun.NewShortTermIntegrity(agent.remotePwd)
 				forbidden := stun.MustBuild(denied, stun.BindingError, stun.ErrorCodeAttribute{Code: stun.CodeForbidden},
