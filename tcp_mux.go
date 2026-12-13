@@ -369,10 +369,11 @@ func (m *TCPMuxDefault) Close() error {
 	}
 	m.mu.Unlock()
 
-	err := m.params.Listener.Close()
+	// Listener.Close may wait for accepted streams to close.
 	for _, conn := range removed {
 		m.closeRegistration(conn)
 	}
+	err := m.params.Listener.Close()
 	m.wg.Wait()
 
 	return err

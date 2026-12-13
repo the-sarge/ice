@@ -4,6 +4,7 @@
 package ice
 
 import (
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -28,6 +29,22 @@ func (l registrationListener) Close() error { close(l); return nil }
 
 func (l registrationListener) Addr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1234}
+}
+
+// A listener can wait for its accepted stream to drain before returning.
+type drainingListener struct {
+	registrationListener
+	peer net.Conn
+}
+
+func (l *drainingListener) Close() error {
+	err := l.registrationListener.Close()
+	_, readErr := l.peer.Read(make([]byte, 1))
+	if !errors.Is(readErr, io.EOF) {
+		return readErr
+	}
+
+	return err
 }
 
 type registrationStream struct {
@@ -166,8 +183,14 @@ func TestTCPRegistrationLifetime(t *testing.T) {
 	t.Run("shutdown before first frame", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			l := make(registrationListener)
-			m, err := NewTCPMuxDefault(TCPMuxParams{Listener: l})
+			listener := &drainingListener{registrationListener: l}
+			m, err := NewTCPMuxDefault(TCPMuxParams{Listener: listener})
 			require.NoError(t, err)
+			reader, err := m.GetConnByUfrag("local", false, ip)
+			require.NoError(t, err)
+			listener.peer = l.connect(t, ip)
+			readRegistration(t, reader, sendRegistration(t, listener.peer))
+
 			client := l.connect(t, ip)
 			synctest.Wait()
 			closed := make(chan error, 1)
@@ -180,6 +203,8 @@ func TestTCPRegistrationLifetime(t *testing.T) {
 			require.NoError(t, <-closed)
 			require.Equal(t, start, time.Now())
 			require.Empty(t, m.conns)
+			require.NoError(t, reader.Close())
+			require.NoError(t, listener.peer.Close())
 			_, err = client.Read(make([]byte, 1))
 			require.ErrorIs(t, err, io.EOF)
 			require.NoError(t, client.Close())
