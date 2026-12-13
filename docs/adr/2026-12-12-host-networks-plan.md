@@ -14,6 +14,8 @@ Accepted 12 December 2026. Track 2 of 6 in the [ICE connectivity program](2026-1
 
 **Decision.** The host gathering module must decide eligibility once per proposed result from the pass’s exact network set, before duplicate bookkeeping or connection acquisition. Carry the immutable pass policy to direct UDP, shared UDP and passive TCP, including multi-listener variants. Use the network type that the candidate will expose. Resolve a literal replacement with existing IP normalization. For a name, including masked mDNS, use the underlying interface or listener family while keeping the name. Preserve the original bind address. Keep candidate type, resolved transport and the family used for duplicate comparison consistent. A shared IPv6 mDNS candidate must not retain the IPv4 placeholder from `candidate_host.go:29–69`. For a masked shared UDP candidate, derive its NetworkType from the listener before publication. Leave its resolved address unset. Calling `setIPAddr` at `candidate_base.go:800–809` would also change equality, String and selected LocalAddr (`candidate_base.go:620–656`, `transport.go:232–238`). Keep the direct mDNS path’s existing local resolution.
 
+**Detached selection.** `GetSelectedCandidatePair` copies both endpoints (`agent.go:2143–2159`). The copy helper reconstructs a masked host from the name and short transport (`candidate_base.go:734–760,782–789,1014–1018`). An unresolved name carries no family on the wire. Preserve the live host’s already determined network type when detaching the local masked candidate, alongside the ID and advertised name. Keep the resolved address unset on this shared path. The copy translates the authoritative value without making a second eligibility decision. Preserve remote and other candidate copies, existing copy errors and wire serialization.
+
 **Preservation and non-goals.** Check each eligible append result separately. An excluded replacement cannot fall back to revealing its original. Keep rule order, discovery limits, location protection, existing IP and listener filters, defaults and the ability to use mux listeners absent from the interface snapshot. For passive TCP apply candidate eligibility before the single or bulk call and preserve the top-level LocalAddr check when available. Child binding compatibility hidden by `tcp_mux_multi.go:65–79` or other adapters is outside the network-type decision. Preserve existing paths and queued callbacks from earlier passes. Leave TURN transport, relay admission, reflexive gathering, mDNS traffic, active TCP, virtual and remote candidates alone. [IPv4-mapped interface classification (#22)](https://github.com/the-sarge/ice/issues/22) remains separate. Native four-byte masks and mapped sixteen-byte masks are an upstream interface parsing question.
 
 **Rejected alternatives.** Do not do this. Multiplying two sets invents transports. Filtering only in `OnCandidate` leaves inadmissible paths stored and paired. Filtering all stored paths would remove previously negotiated candidates. Requiring membership in the interface snapshot would remove legitimate mux listeners. Revisit each alternative — none: rejected on merit.
@@ -35,7 +37,7 @@ Accepted 12 December 2026. Track 2 of 6 in the [ICE connectivity program](2026-1
 | Direct UDP and passive TCP | Check exact combinations before listen or TCP acquisition, retaining bound-address checks. | On IPv4 request TCP4 plus UDP6. Observe only TCP4. Invert protocols to catch unwanted TCP4. | Covered by plan |
 | Shared UDP and mux-only addresses | Apply the same decision before GetConn, including when UDP is absent. | TCP4 only acquires no UDP handle. A UDP4-only pass accepts only the IPv4 listener of a dual-family adapter. | Covered by plan |
 | Rewrite changes family | Evaluate each output without widening discovery or revealing a replaced address. | UDP4 with an IPv6 replacement yields no host from it. Append retains the allowed original. | Covered by plan |
-| Masked name or FQDN | Use backing family and distinguish eligible families sharing a name and port. | Observe UDP6 for a masked IPv6 listener. When both qualify, count both handles, stored identities and callbacks. Check the shared name and port in Address, Port and Marshal. Check that String reveals no listener IP and selected LocalAddr still has no resolved address on the masked shared path. | Covered by plan |
+| Masked name or FQDN | Use backing family and distinguish eligible families sharing a name and port. | Observe UDP6 for a masked IPv6 listener. When both qualify, count both handles, stored identities and callbacks. Check the shared name and port in Address, Port and Marshal. Check that String reveals no listener IP and selected LocalAddr still has no resolved address on the masked shared path. Compare the detached local ID, family, masked name and port from GetSelectedCandidatePair with the live selected UDP6 host. | Covered by plan |
 | Repeated pass | Preserve previously admitted identities, suppress new ineligible work. | Gather UDP4 then TCP4 with unchanged credentials. Check the original ID remains and the UDP open count does not increase. | Covered by plan |
 
 ### Evidence for H1
@@ -46,7 +48,7 @@ Accepted 12 December 2026. Track 2 of 6 in the [ICE connectivity program](2026-1
 
 **Evidence budget.** Use one representative for each stated behavior and distinct failure or ordering above. Reuse controls that already demonstrate a case. Stop after these observations and the ordinary repository checks. No guard mutation, repetition campaign, extra timing threshold, platform expansion, hosted experiment or maintained test infrastructure.
 
-**Dispatch context.** Read the cited sections, `gather.go:458–496,674–710,775–837`, the named tests and the prior gather notification guardrail. The scope is one host proposal decision and its two producers. Older branches for partial UDP binds and TCP append handling do not implement this policy. Include this slice and its operating discipline, the referenced invariants and only the intervening diff in these paths. There is no unresolved predecessor review. One fresh context covers the owner change, focused tests, review fixes and verification.
+**Dispatch context.** Read the cited sections, `gather.go:458–496,674–710,775–837`, the named tests and the prior gather notification guardrail. Include the detached selection ranges above. The scope is one host proposal decision, its two producers and preservation of the resulting type in the existing copy path. Older branches for partial UDP binds and TCP append handling do not implement this policy. Include this slice and its operating discipline, the referenced invariants and only the intervening diff in these paths. There is no unresolved predecessor review. One fresh context covers the owner change, focused tests, review fixes and verification.
 
 **Slice decision audit.** Splitting shared and direct gathering would leave one option with inconsistent meaning in a single pass. Merging W1 because it also touches the duplicate key would conflate network eligibility with port identity. H1 works with unchanged ports. W1 works with a single permitted family. Preserve the other key dimensions whichever lands first. Do not do this split or merge. Revisit either — none: rejected on merit.
 
@@ -54,7 +56,7 @@ Accepted 12 December 2026. Track 2 of 6 in the [ICE connectivity program](2026-1
 
 ### Acceptance criteria for H1
 
-- [ ] The matrix admits only requested host combinations before acquisition and retains eligible alternatives, including named addresses of the correct family.
+- [ ] The matrix admits only requested host combinations before acquisition and retains eligible alternatives, including named addresses of the correct family. The masked local IPv6 selection retains that family and masking in its detached view.
 - [ ] No rejected proposal enters the stored list, pairing or callbacks. Changing options alone preserves earlier paths and queued deliveries.
 
 ### Validation for H1
@@ -62,7 +64,7 @@ Accepted 12 December 2026. Track 2 of 6 in the [ICE connectivity program](2026-1
 Run the new regression first, then the focused controls together with it.
 
 ```sh
-go test . -run '^Test(HostNetworkEligibility|TransportFilteringHostMatrix|TransportFilteringRelayMatrix|TransportFilteringSrflxMatrix|GatherCandidatesLocalTCPMuxSkipsUnboundInterfaces|GatherAddressRewriteAppendHostMux|MDNSLocalAddressFromTCPMux|RegatherCompletesWithoutRestart)$'
+go test . -run '^Test(HostNetworkEligibility|TransportFilteringHostMatrix|TransportFilteringRelayMatrix|TransportFilteringSrflxMatrix|GatherCandidatesLocalTCPMuxSkipsUnboundInterfaces|GatherAddressRewriteAppendHostMux|MDNSLocalAddressFromTCPMux|RegatherCompletesWithoutRestart|GetSelectedCandidatePair)$'
 ```
 
 ## Operating discipline
