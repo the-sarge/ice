@@ -52,10 +52,12 @@ type CandidatePairStats struct {
 	// was sent on this particular candidate pair.
 	FirstRequestTimestamp time.Time
 
-	// LastRequestTimestamp represents the timestamp at which the last STUN request
-	// was sent on this particular candidate pair. The average interval between two
-	// consecutive connectivity checks sent can be calculated with
-	// (LastRequestTimestamp - FirstRequestTimestamp) / RequestsSent.
+	// LastRequestTimestamp is the time of the last STUN request sent on this pair.
+	// With fewer than two requests, there is no interval to average.
+	// When RequestsSent is at least two and both timestamps and the count describe
+	// the same requests, divide the elapsed time from FirstRequestTimestamp to
+	// LastRequestTimestamp by (RequestsSent - 1) to get the mean interval between
+	// consecutive requests.
 	LastRequestTimestamp time.Time
 
 	// FirstResponseTimestamp represents the timestamp at which the first STUN response
