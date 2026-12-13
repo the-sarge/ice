@@ -4862,3 +4862,30 @@ func TestIPFilterCandidateType(t *testing.T) {
 		})
 	}
 }
+
+type hostBindRecorder struct {
+	transport.Net
+	attempts []string
+}
+
+func (n *hostBindRecorder) ListenUDP(_ string, addr *net.UDPAddr) (transport.UDPConn, error) {
+	n.attempts = append(n.attempts, addr.IP.String())
+
+	return nil, errBoom
+}
+
+func TestGatherSkipsMappedIPv6InterfaceAddress(t *testing.T) {
+	iface := transport.NewInterface(net.Interface{Index: 1, Name: "eth0", Flags: net.FlagUp})
+	iface.AddAddress(&net.IPNet{IP: net.ParseIP("::ffff:192.0.2.10"), Mask: net.CIDRMask(120, 128)})
+	iface.AddAddress(&net.IPNet{IP: net.ParseIP("192.0.2.11"), Mask: net.CIDRMask(24, 32)})
+	network := &hostBindRecorder{Net: &fixedInterfacesNet{
+		Net: newHostGatherNet(nil), list: []*transport.Interface{iface},
+	}}
+	agent, err := NewAgent(WithNet(network), WithMulticastDNSMode(MulticastDNSModeDisabled))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, agent.Close()) })
+
+	gatherAndCollectCandidates(t, agent, WithCandidateTypes([]CandidateType{CandidateTypeHost}),
+		WithNetworkTypes([]NetworkType{NetworkTypeUDP4, NetworkTypeUDP6}))
+	require.Equal(t, []string{"192.0.2.11"}, network.attempts)
+}

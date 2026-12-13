@@ -29,6 +29,14 @@ func addrWithOptionalZone(addr netip.Addr, zone string) netip.Addr {
 // parseAddrFromIface should only be used when it's known the address belongs to that interface.
 // e.g. it's LocalAddress on a listener.
 func parseAddrFromIface(in net.Addr, ifcName string) (netip.Addr, int, NetworkType, error) {
+	// A 16-byte mask identifies an IPv6 interface entry. Reject mapped addresses
+	// before parseAddr can turn them into IPv4 addresses the interface may not own.
+	if network, ok := in.(*net.IPNet); ok && len(network.Mask) == net.IPv6len {
+		if ip, valid := netip.AddrFromSlice(network.IP); valid && ip.Is4In6() {
+			return netip.Addr{}, 0, 0, errInvalidIPAddress
+		}
+	}
+
 	addr, port, nt, err := parseAddr(in)
 	if err != nil {
 		return netip.Addr{}, 0, 0, err
