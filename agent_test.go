@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pion/logging"
@@ -1522,6 +1523,71 @@ func TestCandidatePairsStats(t *testing.T) {
 	require.Equal(t, uint64(10), prflxPairStat.ResponsesReceived)
 }
 
+func TestSelectedPairCheckMeasurements(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		agent, err := NewAgent(WithMulticastDNSMode(MulticastDNSModeDisabled))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, agent.Close()) }()
+
+		local := mustCandidateHost(t, &CandidateHostConfig{Network: "udp", Address: "192.0.2.1", Port: 5000, Component: 1})
+		remote := mustCandidateHost(t, &CandidateHostConfig{Network: "udp", Address: "192.0.2.2", Port: 5001, Component: 1})
+		pair := agent.addPair(local, remote)
+		agent.setSelectedPair(pair)
+
+		want := CandidatePairStats{
+			LocalCandidateID:  local.ID(),
+			RemoteCandidateID: remote.ID(),
+			State:             CandidatePairStateWaiting,
+			Nominated:         true,
+		}
+		checkViews := func() {
+			t.Helper()
+			all := agent.GetCandidatePairsStats()
+			require.Len(t, all, 1)
+			selected, ok := agent.GetSelectedCandidatePairStats()
+			require.True(t, ok)
+			for _, got := range []CandidatePairStats{all[0], selected} {
+				require.False(t, got.Timestamp.IsZero())
+				got.Timestamp = time.Time{}
+				require.Equal(t, want, got)
+			}
+		}
+		checkViews()
+
+		// Advance virtual time between events so each timestamp has a distinct value.
+		want.FirstRequestTimestamp = time.Now()
+		pair.UpdateRequestSent()
+		time.Sleep(time.Second)
+		want.FirstResponseTimestamp = time.Now()
+		for range 3 {
+			pair.UpdateRoundTripTime(time.Second)
+		}
+		time.Sleep(time.Second)
+		want.FirstRequestReceivedTimestamp = time.Now()
+		pair.UpdateRequestReceived()
+		pair.UpdateRequestReceived()
+		time.Sleep(time.Second)
+		want.LastRequestTimestamp = time.Now()
+		pair.UpdateRequestSent()
+		time.Sleep(time.Second)
+		want.LastResponseTimestamp = time.Now()
+		pair.UpdateRoundTripTime(2 * time.Second)
+		time.Sleep(time.Second)
+		want.LastRequestReceivedTimestamp = time.Now()
+		pair.UpdateRequestReceived()
+		pair.UpdateResponseSent()
+
+		want.RequestsSent = 2
+		want.RequestsReceived = 3
+		want.ResponsesSent = 1
+		want.ResponsesReceived = 4
+		want.CurrentRoundTripTime = 2
+		want.TotalRoundTripTime = 5
+		time.Sleep(time.Second)
+		checkViews()
+	})
+}
+
 func TestSelectedCandidatePairStats(t *testing.T) {
 	defer test.CheckRoutines(t)()
 
@@ -1543,8 +1609,9 @@ func TestSelectedCandidatePairStats(t *testing.T) {
 	require.NoError(t, err)
 
 	// no selected pair, should return not available
-	_, ok := agent.GetSelectedCandidatePairStats()
+	empty, ok := agent.GetSelectedCandidatePairStats()
 	require.False(t, ok)
+	require.Empty(t, empty)
 
 	// add pair and populate some RTT stats
 	candidatePair := agent.findPair(hostLocal, srflxRemote)
