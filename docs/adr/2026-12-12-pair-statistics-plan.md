@@ -10,7 +10,7 @@ Accepted 12 December 2026. Track 6 of 6 in the [ICE connectivity program](2026-1
 
 ## S1. Report recorded check measurements in selected pair statistics
 
-**Current shape.** `agent_stats.go:12–60` populates connectivity measurements for a checklist entry. `agent_stats.go:65–112` reads the selected pair directly and omits three counts and six timestamps. After a round trip the selected view counted one received response with neither response timestamp. `stats.go:10–72,108–124` exposes the same result type. Application accounting is already owned by the logical pair (`candidatepair.go:211–244`).
+**Current shape.** `agent_stats.go:12–60` populates connectivity measurements for a checklist entry. `agent_stats.go:65–112` reads the selected pair directly and omits three counts and six timestamps. After a round trip the selected view counted one received response with neither response timestamp. `stats.go:10–72,108–124` exposes the same result type. Application accounting is already owned by the logical pair (`candidatepair.go:260–315`).
 
 **Decision.** Use one materialization of CandidatePairStats from a pair on the Agent loop. Use it from both getters. Supply RequestsSent, RequestsReceived and ResponsesSent plus FirstRequestTimestamp, LastRequestTimestamp, FirstResponseTimestamp, LastResponseTimestamp, FirstRequestReceivedTimestamp and LastRequestReceivedTimestamp from the same accessors as the checklist. Preserve ResponsesReceived, IDs, state, nomination, traffic and round-trip measurements. Timestamp remains the collection time of that reading.
 
