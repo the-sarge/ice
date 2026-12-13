@@ -38,11 +38,11 @@ type UDPMuxDefault struct {
 	closedChan chan struct{}
 	closeOnce  sync.Once
 
-	// connsIPv4 and connsIPv6 are maps of all udpMuxedConn indexed by ufrag|network|candidateType
+	// routesMu protects acquisition, release, and both directions of learned routing.
+	routesMu             sync.RWMutex
 	connsIPv4, connsIPv6 map[string]*udpMuxedConn
 
-	addressMapMu sync.RWMutex
-	addressMap   map[netip.AddrPort]*udpMuxedConn
+	addressMap map[netip.AddrPort]*udpMuxedConn
 
 	// Pool of buffers used to queue packets for muxed connections.
 	bufferPool *sync.Pool
@@ -210,8 +210,9 @@ func (m *UDPMuxDefault) GetConn(ufrag string, addr net.Addr) (net.PacketConn, er
 	if udpAddr, _ := addr.(*net.UDPAddr); udpAddr != nil && udpAddr.IP.To4() == nil {
 		isIPv6 = true
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	localAddr := m.LocalAddr()
+	m.routesMu.Lock()
+	defer m.routesMu.Unlock()
 
 	if m.IsClosed() {
 		return nil, io.ErrClosedPipe
@@ -219,11 +220,7 @@ func (m *UDPMuxDefault) GetConn(ufrag string, addr net.Addr) (net.PacketConn, er
 
 	muxedConn, ok := m.getConn(ufrag, isIPv6)
 	if !ok {
-		muxedConn = m.createMuxedConn(ufrag)
-		go func() {
-			<-muxedConn.CloseChannel()
-			m.RemoveConnByUfrag(ufrag)
-		}()
+		muxedConn = m.createMuxedConn(ufrag, localAddr)
 
 		if isIPv6 {
 			m.connsIPv6[ufrag] = muxedConn
@@ -241,36 +238,48 @@ func (m *UDPMuxDefault) GetConn(ufrag string, addr net.Addr) (net.PacketConn, er
 	return newSharedPacketConn(muxedConn, &muxedConn.refs), nil
 }
 
-// RemoveConnByUfrag stops and removes the muxed packet connection.
+// RemoveConnByUfrag detaches both families without closing outstanding handles.
 func (m *UDPMuxDefault) RemoveConnByUfrag(ufrag string) {
-	removedConns := make([]*udpMuxedConn, 0, 2)
+	m.routesMu.Lock()
+	defer m.routesMu.Unlock()
+	m.detach(m.connsIPv4[ufrag])
+	m.detach(m.connsIPv6[ufrag])
+}
 
-	// Keep lock section small to avoid deadlock with conn lock.
-	m.mu.Lock()
-	if c, ok := m.connsIPv4[ufrag]; ok {
-		delete(m.connsIPv4, ufrag)
-		removedConns = append(removedConns, c)
-	}
-	if c, ok := m.connsIPv6[ufrag]; ok {
-		delete(m.connsIPv6, ufrag)
-		removedConns = append(removedConns, c)
-	}
-	m.mu.Unlock()
-
-	if len(removedConns) == 0 {
-		// No need to lock if no connection was found.
+// detach removes only the current owner. Caller holds routesMu for writing.
+func (m *UDPMuxDefault) detach(c *udpMuxedConn) {
+	if c == nil {
 		return
 	}
-
-	m.addressMapMu.Lock()
-	defer m.addressMapMu.Unlock()
-
-	for _, c := range removedConns {
-		addresses := c.getAddresses()
-		for _, addr := range addresses {
+	key := c.params.Key
+	switch {
+	case m.connsIPv4[key] == c:
+		delete(m.connsIPv4, key)
+	case m.connsIPv6[key] == c:
+		delete(m.connsIPv6, key)
+	default:
+		return
+	}
+	for _, addr := range c.addresses {
+		if m.addressMap[addr] == c {
 			delete(m.addressMap, addr)
 		}
 	}
+	c.addresses = nil
+}
+
+func (c *udpMuxedConn) release() error {
+	m := c.params.Mux
+	m.routesMu.Lock()
+	last := c.refs.Add(-1) == 0
+	if last {
+		m.detach(c)
+	}
+	m.routesMu.Unlock()
+	if last {
+		return c.Close()
+	}
+	return nil
 }
 
 // IsClosed returns true if the mux had been closed.
@@ -287,24 +296,26 @@ func (m *UDPMuxDefault) IsClosed() bool {
 func (m *UDPMuxDefault) Close() error {
 	var err error
 	m.closeOnce.Do(func() {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-
-		for _, c := range m.connsIPv4 {
-			_ = c.Close()
-		}
-		for _, c := range m.connsIPv6 {
-			_ = c.Close()
-		}
-
-		m.connsIPv4 = make(map[string]*udpMuxedConn)
-		m.connsIPv6 = make(map[string]*udpMuxedConn)
-
+		m.routesMu.Lock()
 		close(m.closedChan)
+		v4, v6 := m.connsIPv4, m.connsIPv6
+		m.connsIPv4, m.connsIPv6 = nil, nil
+		clear(m.addressMap)
+		m.routesMu.Unlock()
+
+		for _, c := range v4 {
+			_ = c.Close()
+		}
+		for _, c := range v6 {
+			_ = c.Close()
+		}
+
+		m.mu.Lock()
 		if m.writeAbortTimer != nil {
 			m.writeAbortTimer.Stop()
 		}
 		clear(m.writeAborts)
+		m.mu.Unlock()
 
 		_ = m.params.UDPConn.Close()
 	})
@@ -539,28 +550,39 @@ func (m *UDPMuxDefault) clearWriteAbortState() {
 }
 
 func (m *UDPMuxDefault) registerConnForAddress(conn *udpMuxedConn, addr netip.AddrPort) {
-	if m.IsClosed() {
+	// Repeated writes only need a lookup. Recheck on the cold path since a
+	// competing writer may have installed or transferred the route.
+	m.routesMu.RLock()
+	known := m.addressMap[addr] == conn
+	m.routesMu.RUnlock()
+	if known {
 		return
 	}
 
-	m.addressMapMu.Lock()
-	defer m.addressMapMu.Unlock()
+	m.routesMu.Lock()
+	key := conn.params.Key
+	existing := m.addressMap[addr]
+	if existing == conn || (m.connsIPv4[key] != conn && m.connsIPv6[key] != conn) {
+		m.routesMu.Unlock()
+		return
+	}
 
-	existing, ok := m.addressMap[addr]
-	if ok {
+	if existing != nil {
 		existing.removeAddress(addr)
 	}
+	conn.addresses = append(conn.addresses, addr)
 	m.addressMap[addr] = conn
+	m.routesMu.Unlock()
 
 	m.params.Logger.Debugf("Registered %s for %s", addr.Addr().String(), conn.params.Key)
 }
 
-func (m *UDPMuxDefault) createMuxedConn(key string) *udpMuxedConn {
+func (m *UDPMuxDefault) createMuxedConn(key string, localAddr net.Addr) *udpMuxedConn {
 	c := newUDPMuxedConn(&udpMuxedConnParams{
 		Mux:        m,
 		Key:        key,
 		BufferPool: m.bufferPool,
-		LocalAddr:  m.LocalAddr(),
+		LocalAddr:  localAddr,
 		Logger:     m.params.Logger,
 	})
 
@@ -607,10 +629,10 @@ func (m *UDPMuxDefault) connWorker() {
 	buf := make([]byte, receiveMTU)
 	for {
 		n, srcAddrPort, srcUDPAddr, err := m.readFromUDPConn(buf)
-		if m.IsClosed() {
-			return
-		} else if err != nil {
+		if err != nil {
 			switch {
+			case m.IsClosed():
+				return
 			case os.IsTimeout(err):
 				continue
 			case errors.Is(err, errFailedToCastUDPAddr):
@@ -626,10 +648,15 @@ func (m *UDPMuxDefault) connWorker() {
 
 		srcAddr := canonicalAddrPort(srcAddrPort)
 
-		// If we have already seen this address dispatch to the appropriate destination
-		m.addressMapMu.Lock()
+		// Observe shutdown and the route together. Clearing the table on close
+		// must not turn learned traffic into an unhandled packet.
+		m.routesMu.RLock()
+		closed := m.IsClosed()
 		destinationConn := m.addressMap[srcAddr]
-		m.addressMapMu.Unlock()
+		m.routesMu.RUnlock()
+		if closed {
+			return
+		}
 
 		// If we haven't seen this address before but is a STUN packet lookup by ufrag
 		if destinationConn == nil && stun.IsMessage(buf[:n]) {
@@ -653,9 +680,9 @@ func (m *UDPMuxDefault) connWorker() {
 			ufrag, _, _ := strings.Cut(string(attr), ":")
 			isIPv6 := srcAddr.Addr().Is6()
 
-			m.mu.Lock()
+			m.routesMu.RLock()
 			destinationConn, _ = m.getConn(ufrag, isIPv6)
-			m.mu.Unlock()
+			m.routesMu.RUnlock()
 		}
 
 		if destinationConn == nil {

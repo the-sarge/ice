@@ -393,6 +393,7 @@ func (a *Agent) startGatherGeneration(config *gatherConfig) {
 	if a.gatheringState != GatheringStateNew {
 		a.gatherGeneration++
 	}
+	a.checkingStartedAt = time.Time{}
 	a.removeUfragFromMux()
 	a.localUfrag, a.localPwd = config.localUfrag, config.localPwd
 	a.remoteUfrag, a.remotePwd = "", ""
