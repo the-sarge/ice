@@ -767,7 +767,8 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 	type hostKey struct {
 		network         NetworkType
 		address         string
-		port            int
+		listenerPort    int
+		advertisedPort  int
 		locationTracked bool
 	}
 	existingConfigs := make(map[hostKey]struct{})
@@ -821,11 +822,19 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 				IsLocationTracked: isLocationTracked,
 			}
 
-			// Detect a duplicate candidate before calling addCandidate().
-			// otherwise, addCandidate() detects the duplicate candidate
-			// and close its connection, invalidating all candidates
-			// that share the same connection.
-			key := hostKey{networkType, hostConfig.Address, hostConfig.Port, hostConfig.IsLocationTracked}
+			// Compare both ports before opening a handle. The listener port
+			// selects the transport, while the mapped port is advertised.
+			advertisedPort := udpAddr.Port
+			if a.addressRewriteMapper != nil {
+				advertisedPort = a.addressRewriteMapper.findExternalPort(CandidateTypeHost, udpAddr.IP.String(), "", udpAddr.Port)
+			}
+			key := hostKey{
+				network:         networkType,
+				address:         address,
+				listenerPort:    udpAddr.Port,
+				advertisedPort:  advertisedPort,
+				locationTracked: isLocationTracked,
+			}
 			if _, ok := existingConfigs[key]; ok {
 				continue
 			}
@@ -851,7 +860,7 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 				cand.networkType = networkType
 			}
 			cand.address = address
-			a.rewriteCandidatePort(&cand.candidateBase, udpAddr.IP.String(), "")
+			cand.port = advertisedPort
 
 			if err := a.addCandidate(ctx, cand, conn, &generation, false); err != nil {
 				a.log.Warnf("failed to add candidate: %s %d: %v", candidateIP, udpAddr.Port, err)
