@@ -56,8 +56,8 @@ Accepted 12 December 2026. Track 4 of 6 in the [ICE connectivity program](2026-1
 
 ### Acceptance criteria for M1
 
-- [ ] B receives both a new check and an already learned reply after A closes. Repeated learning keeps the route enumerable for cleanup. A retired owner cannot intercept a successor’s check, overwrite or delete a transferred route.
-- [ ] Immediate reacquisition is writable. Independent handles, sibling families, explicit detach and shutdown retain the listed behavior.
+- [x] B receives both a new check and an already learned reply after A closes. Repeated learning keeps the route enumerable for cleanup. A retired owner cannot intercept a successor’s check, overwrite or delete a transferred route.
+- [x] Immediate reacquisition is writable. Independent handles, sibling families, explicit detach and shutdown retain the listed behavior.
 
 ### Validation for M1
 

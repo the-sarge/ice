@@ -27,7 +27,7 @@ type udpMuxedConnParams struct {
 // udpMuxedConn represents a logical packet conn for a single remote as identified by ufrag.
 type udpMuxedConn struct {
 	params *udpMuxedConnParams
-	// Remote addresses that we have sent to on this conn
+	// Learned destinations owned by this registration, protected by Mux.routesMu.
 	addresses []netip.AddrPort
 
 	// FIFO queue holding incoming packets
@@ -156,7 +156,7 @@ func (c *udpMuxedConn) WriteTo(buf []byte, rAddr net.Addr) (n int, err error) {
 	if !addrPort.IsValid() {
 		return 0, errInvalidIPAddress
 	}
-	c.registerAddress(canonicalAddrPort(addrPort))
+	c.params.Mux.registerConnForAddress(c, canonicalAddrPort(addrPort))
 
 	return c.params.Mux.writeTo(buf, rAddr)
 }
@@ -171,17 +171,9 @@ func (c *udpMuxedConn) WriteToAddrPort(buf []byte, rAddr netip.AddrPort) (n int,
 	if !rAddr.IsValid() {
 		return 0, errInvalidIPAddress
 	}
-	c.registerAddress(canonicalAddrPort(rAddr))
+	c.params.Mux.registerConnForAddress(c, canonicalAddrPort(rAddr))
 
 	return c.params.Mux.writeToUDPAddrPort(buf, rAddr)
-}
-
-// registerAddress registers addr with the mux the first time this conn
-// writes to it.
-func (c *udpMuxedConn) registerAddress(addr netip.AddrPort) {
-	if !c.containsAddress(addr) {
-		c.addAddress(addr)
-	}
 }
 
 func (c *udpMuxedConn) LocalAddr() net.Addr {
@@ -239,43 +231,9 @@ func (c *udpMuxedConn) isClosed() bool {
 	return c.closed
 }
 
-func (c *udpMuxedConn) getAddresses() []netip.AddrPort {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	addresses := make([]netip.AddrPort, len(c.addresses))
-	copy(addresses, c.addresses)
-
-	return addresses
-}
-
-func (c *udpMuxedConn) addAddress(addr netip.AddrPort) {
-	c.mu.Lock()
-	c.addresses = append(c.addresses, addr)
-	c.mu.Unlock()
-
-	// Map it on mux
-	c.params.Mux.registerConnForAddress(c, addr)
-}
-
+// Caller holds Mux.routesMu for writing.
 func (c *udpMuxedConn) removeAddress(addr netip.AddrPort) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	newAddresses := make([]netip.AddrPort, 0, len(c.addresses))
-	for _, a := range c.addresses {
-		if a != addr {
-			newAddresses = append(newAddresses, a)
-		}
-	}
-
-	c.addresses = newAddresses
-}
-
-func (c *udpMuxedConn) containsAddress(addr netip.AddrPort) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return slices.Contains(c.addresses, addr)
+	c.addresses = slices.DeleteFunc(c.addresses, func(a netip.AddrPort) bool { return a == addr })
 }
 
 func (c *udpMuxedConn) writePacket(

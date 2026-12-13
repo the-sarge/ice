@@ -158,7 +158,10 @@ func (s *sharedPacketConn) Close() error {
 	s.closeOnce.Do(func() {
 		fired = true
 		s.cancel()
-		if s.refs.Add(-1) <= 0 {
+		// Some muxes must serialize final release with acquisition.
+		if owner, ok := s.underlying.(interface{ release() error }); ok {
+			err = owner.release()
+		} else if s.refs.Add(-1) <= 0 {
 			err = s.underlying.Close()
 		}
 	})

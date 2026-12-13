@@ -505,7 +505,7 @@ func TestUDPMuxedConn_removeAddress(t *testing.T) {
 		// true for a1/a3, false for a2
 		conn.addresses = []netip.AddrPort{a1, a2, a3}
 		conn.removeAddress(a2)
-		got := conn.getAddresses()
+		got := conn.addresses
 		require.Equal(t, []netip.AddrPort{a1, a3}, got)
 	})
 
@@ -513,7 +513,7 @@ func TestUDPMuxedConn_removeAddress(t *testing.T) {
 		// only true (no matches)
 		conn.addresses = []netip.AddrPort{a1, a3}
 		conn.removeAddress(a4)
-		got := conn.getAddresses()
+		got := conn.addresses
 		require.Equal(t, []netip.AddrPort{a1, a3}, got)
 	})
 
@@ -521,7 +521,7 @@ func TestUDPMuxedConn_removeAddress(t *testing.T) {
 		// all occurrences are removed (false twice)
 		conn.addresses = []netip.AddrPort{a1, a1, a2}
 		conn.removeAddress(a1)
-		got := conn.getAddresses()
+		got := conn.addresses
 		require.Equal(t, []netip.AddrPort{a2}, got)
 	})
 
@@ -529,7 +529,7 @@ func TestUDPMuxedConn_removeAddress(t *testing.T) {
 		// no iters loop, no panic + remain empty
 		conn.addresses = nil
 		conn.removeAddress(a1)
-		got := conn.getAddresses()
+		got := conn.addresses
 		require.Empty(t, got)
 	})
 }
@@ -662,24 +662,27 @@ func TestUDPMuxDefault_registerConnForAddress_ReplacesExisting(t *testing.T) {
 
 	ipAddr := canonicalAddrPort(netip.AddrPortFrom(netip.MustParseAddr("5.6.7.8"), 12345))
 
-	existing := secondTestMuxedConn(t, 64)
-	existing.addresses = []netip.AddrPort{ipAddr}
-	udpMux.addressMapMu.Lock()
-	udpMux.addressMap[ipAddr] = existing
-	udpMux.addressMapMu.Unlock()
+	first, err := udpMux.GetConn("first", udpMux.LocalAddr())
+	require.NoError(t, err)
+	defer func() { _ = first.Close() }()
+	second, err := udpMux.GetConn("second", udpMux.LocalAddr())
+	require.NoError(t, err)
+	defer func() { _ = second.Close() }()
 
-	// new conn should replace existing mapping and cause removeAddress on the old one.
-	newConn := secondTestMuxedConn(t, 64)
+	existing, _ := udpMux.getConn("first", false)
+	newConn, _ := udpMux.getConn("second", false)
+	udpMux.registerConnForAddress(existing, ipAddr)
 	udpMux.registerConnForAddress(newConn, ipAddr)
 
 	// map should now point to newConn.
-	udpMux.addressMapMu.RLock()
+	udpMux.routesMu.RLock()
 	mapped := udpMux.addressMap[ipAddr]
-	udpMux.addressMapMu.RUnlock()
+	udpMux.routesMu.RUnlock()
 	require.Equal(t, newConn, mapped)
 
 	// old conn should have ipAddr removed from its addresses.
-	require.False(t, existing.containsAddress(ipAddr), "old conn should have removed the address backref")
+	require.NotContains(t, existing.addresses, ipAddr)
+	require.Equal(t, []netip.AddrPort{ipAddr}, newConn.addresses)
 }
 
 type blockingDeadlinePacketConn struct {
