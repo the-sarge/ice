@@ -453,17 +453,17 @@ func (s *controlledSelector) HandleBindingRequest(message *stun.Message, local, 
 			pair.state = CandidatePairStateSucceeded
 		}
 
-		if pair.state == CandidatePairStateSucceeded {
-			selected := s.agent.getSelectedPair()
-			if nominationValue != nil {
-				s.applyNumber(pair, nominationValue)
-			} else if selected == nil || (selected != pair &&
+		switch {
+		case pair.state == CandidatePairStateSucceeded && nominationValue != nil:
+			s.applyNumber(pair, nominationValue)
+		case pair.state == CandidatePairStateSucceeded:
+			if selected := s.agent.getSelectedPair(); selected == nil || (selected != pair &&
 				(!s.agent.needsToCheckPriorityOnNominated() || selected.priority() < pair.priority())) {
 				s.agent.setSelectedPair(pair)
 			}
-		} else if nominationValue != nil {
+		case nominationValue != nil:
 			s.pendingNumbers[pair.id] = nominationValue
-		} else {
+		default:
 			// If the received Binding request triggered a new check to be
 			// enqueued in the triggered-check queue (Section 7.3.1.4), once the
 			// check is sent and if it generates a successful response, and
