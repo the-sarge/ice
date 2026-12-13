@@ -728,3 +728,36 @@ func (b *bufferHolder) reset() {
 	b.sourceAddrPort = netip.AddrPort{}
 	b.sourceAddr = nil
 }
+
+// hostUDPListener recognizes only the two handles issued by GetConn.
+func hostUDPListener(conn net.PacketConn) *UDPMuxDefault {
+	var registration *udpMuxedConn
+	switch handle := conn.(type) {
+	case *sharedPacketConn:
+		registration, _ = handle.underlying.(*udpMuxedConn)
+	case *sharedAddrPortConn:
+		registration, _ = handle.underlyingAddrPort.(*udpMuxedConn)
+	}
+	if registration == nil || registration.params == nil {
+		return nil
+	}
+	return registration.params.Mux
+}
+
+// specificUDPBinding returns an invalid endpoint for opaque or ambiguous listeners.
+func (m *UDPMuxDefault) specificUDPBinding(network NetworkType) netip.AddrPort {
+	if m == nil || !network.IsUDP() {
+		return netip.AddrPort{}
+	}
+	socket, ok := m.params.UDPConn.(*net.UDPConn)
+	if !ok || socket == nil || socket.RemoteAddr() != nil {
+		return netip.AddrPort{}
+	}
+	bound := canonicalAddrPort(netAddrToAddrPort(socket.LocalAddr()))
+	ip := bound.Addr()
+	if bound.Port() == 0 || ip.Is4() != network.IsIPv4() ||
+		!(ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast()) {
+		return netip.AddrPort{}
+	}
+	return bound
+}

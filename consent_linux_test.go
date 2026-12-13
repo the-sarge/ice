@@ -1,0 +1,196 @@
+// SPDX-FileCopyrightText: 2026 The Pion community <https://pion.ly>
+// SPDX-License-Identifier: MIT
+
+package ice
+
+import (
+	"context"
+	"net"
+	"testing"
+
+	"github.com/pion/stun/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func consentListener(t *testing.T, ip string, port int) *UDPMuxDefault {
+	t.Helper()
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(ip), Port: port})
+	require.NoError(t, err)
+	mux, err := NewUDPMuxDefault(UDPMuxParams{UDPConn: socket})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, mux.Close()) })
+	return mux
+}
+
+func consentAgent(t *testing.T, run func(*Agent)) {
+	t.Helper()
+	agent, err := NewAgent(WithMulticastDNSMode(MulticastDNSModeDisabled))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, agent.Close()) }()
+	require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) {
+		agent.remotePwd = "remote-password"
+		agent.setRole(false)
+		run(agent)
+	}))
+}
+
+func sendConsentCheck(agent *Agent, local, remote Candidate) *stun.Message {
+	request := stun.MustBuild(stun.BindingRequest, stun.TransactionID)
+	agent.sendBindingRequest(request, local, remote)
+	return request
+}
+
+func checkLateConflict(t *testing.T, agent *Agent, request *stun.Message, failed *CandidatePair) {
+	t.Helper()
+	assert.Empty(t, agent.pendingBindingRequests)
+	conflict := stun.MustBuild(request, stun.BindingError, stun.ErrorCodeAttribute{Code: stun.CodeRoleConflict},
+		stun.NewShortTermIntegrity(agent.remotePwd), stun.Fingerprint)
+	agent.handleInbound(conflict, failed.Local, failed.Remote.addrPort())
+	assert.False(t, agent.isControlling.Load())
+	assert.Equal(t, CandidatePairStateFailed, failed.state)
+}
+
+func consentAlias(t *testing.T, remote Candidate) *CandidateHost {
+	t.Helper()
+	alias, err := NewCandidateHost(&CandidateHostConfig{
+		Network: "udp", Address: remote.Address(), Port: remote.Port() + 1, Component: 1,
+	})
+	if err != nil {
+		t.Error(err)
+		return nil
+	}
+	alias.setResolvedAddr(remote.addr())
+	return alias
+}
+
+func TestConsentPendingPairIdentity(t *testing.T) {
+	t.Run("one local with two remotes", func(t *testing.T) {
+		consentAgent(t, func(agent *Agent) {
+			local, remote := newHostLocal(t), newHostRemote(t)
+			local.conn = &mockPacketConnWithCapture{}
+			alias := consentAlias(t, remote)
+			if alias == nil {
+				return
+			}
+			assert.True(t, agent.addRemoteCandidate(remote))
+			assert.True(t, agent.addRemoteCandidate(alias))
+			failed := agent.addPair(local, remote)
+			agent.addPair(local, alias)
+			sendConsentCheck(agent, local, remote)
+			late := sendConsentCheck(agent, local, alias)
+			assert.Len(t, agent.pendingBindingRequests, 2)
+			agent.revokeConsent(failed)
+			checkLateConflict(t, agent, late, failed)
+		})
+	})
+	for _, scenario := range []string{"independent", "replacement", "shared reader", "remote alias", "unidentified"} {
+		t.Run(scenario, func(t *testing.T) {
+			first := consentListener(t, "127.0.0.1", 0)
+			second := consentListener(t, "127.0.0.2", int(netAddrToAddrPort(first.LocalAddr()).Port()))
+			consentAgent(t, func(agent *Agent) {
+				var remote Candidate = newHostRemote(t)
+				if scenario == "replacement" {
+					remote = newPrflxRemote(t)
+				}
+				if scenario != "unidentified" {
+					assert.True(t, agent.addRemoteCandidate(remote))
+				}
+				admit := func(mux *UDPMuxDefault, port int) *CandidateHost {
+					local, e := NewCandidateHost(&CandidateHostConfig{Network: "udp", Address: "192.0.2.1", Port: port, Component: 1})
+					if e != nil {
+						t.Error(e)
+						return nil
+					}
+					local.setResolvedAddr(first.LocalAddr())
+					conn, e := mux.GetConn(agent.localUfrag, mux.LocalAddr())
+					if e != nil {
+						t.Error(e)
+						return nil
+					}
+					if err := agent.addCandidateOnLoop(local, conn, agent.gatherGeneration, true); err != nil {
+						t.Error(err)
+						return nil
+					}
+					return local
+				}
+				a, b := admit(first, 5001), admit(second, 5002)
+				if a == nil || b == nil {
+					return
+				}
+
+				send := func(local Candidate) *stun.Message { return sendConsentCheck(agent, local, remote) }
+				switch scenario {
+				case "shared reader":
+					c := admit(second, 5003)
+					if c == nil {
+						return
+					}
+					failed := agent.findPair(c, remote)
+					agent.revokeConsent(failed)
+					late := send(b)
+					assert.Len(t, agent.pendingBindingRequests, 1)
+					agent.revokeConsent(agent.findPair(a, remote))
+					checkLateConflict(t, agent, late, failed)
+					return
+				case "remote alias":
+					alias := consentAlias(t, remote)
+					if alias == nil {
+						return
+					}
+					assert.True(t, agent.addRemoteCandidate(alias))
+					unrelated := newPrflxRemote(t)
+					assert.True(t, agent.addRemoteCandidate(unrelated))
+					keep := sendConsentCheck(agent, b, unrelated)
+					send(a)
+					send(b)
+					agent.revokeConsent(agent.findPair(a, remote))
+					if !assert.Len(t, agent.pendingBindingRequests, 1) {
+						return
+					}
+					assert.Equal(t, keep.TransactionID, agent.pendingBindingRequests[0].transactionID)
+					return
+				case "unidentified":
+					send(b)
+					assert.True(t, agent.addRemoteCandidate(remote))
+					keep := send(b)
+					agent.revokeConsent(agent.findPair(a, remote))
+					if !assert.Len(t, agent.pendingBindingRequests, 1) {
+						return
+					}
+					assert.Equal(t, keep.TransactionID, agent.pendingBindingRequests[0].transactionID)
+					return
+				}
+				denied := send(a)
+				send(a)
+				sibling := send(b)
+				if scenario == "replacement" {
+					old := agent.findPair(b, remote)
+					host, err := NewCandidateHost(&CandidateHostConfig{
+						Network: "udp", Address: remote.Address(), Port: remote.Port(), Component: 1,
+					})
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					assert.True(t, agent.addRemoteCandidate(host))
+					assert.NotSame(t, old, agent.findPair(b, host))
+					remote = host
+				}
+				integrity := stun.NewShortTermIntegrity(agent.remotePwd)
+				forbidden := stun.MustBuild(denied, stun.BindingError, stun.ErrorCodeAttribute{Code: stun.CodeForbidden},
+					integrity, stun.Fingerprint)
+				agent.handleInbound(forbidden, &a.candidateBase, remote.addrPort())
+				assert.Equal(t, CandidatePairStateFailed, agent.findPair(a, remote).state)
+				if !assert.Len(t, agent.pendingBindingRequests, 1) {
+					return
+				}
+				assert.Equal(t, sibling.TransactionID, agent.pendingBindingRequests[0].transactionID)
+				success := stun.MustBuild(sibling, stun.BindingSuccess, integrity, stun.Fingerprint)
+				agent.handleInbound(success, &b.candidateBase, remote.addrPort())
+				assert.Equal(t, uint64(1), agent.findPair(b, remote).ResponsesReceived())
+				assert.Empty(t, agent.pendingBindingRequests)
+			})
+		})
+	}
+}

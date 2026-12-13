@@ -8,8 +8,8 @@ Preserve distinct advertised ports only when gathering can establish that the or
 
 | Slice | Disposition | Delivers | Blocked by | Temporary seam |
 |---|---|---|---|---|
-| W2 | New | Preserve sibling checks when consent is revoked | None | None |
-| W1 | Rework [#36](https://github.com/the-sarge/ice/issues/36) in [draft PR #46](https://github.com/the-sarge/ice/pull/46) | Distinct advertised ports for independent listeners | W2 | None |
+| W2 | Complete [#55](https://github.com/the-sarge/ice/issues/55) | Preserve sibling checks when consent is revoked | None | None |
+| W1 | Rework [#36](https://github.com/the-sarge/ice/issues/36) in [draft PR #46](https://github.com/the-sarge/ice/pull/46) | Distinct advertised ports for independent listeners | None | None |
 
 ## W2. Preserve sibling checks when consent is revoked
 
@@ -41,8 +41,8 @@ Preserve distinct advertised ports only when gathering can establish that the or
 
 ### Acceptance criteria for W2
 
-- [ ] Revoking an unselected pair retires its remaining identified checks and preserves identified live sibling checks at equal endpoints only with a unique remote and provably independent bindings across the entire admitted group, including across same-address remote replacement.
-- [ ] Any matching remote alias or shared local reader, unproved paths and unidentified requests retain endpoint cleanup. Selected-pair failure, reset, response matching and consent policy remain unchanged.
+- [x] Revoking an unselected pair retires its remaining identified checks and preserves identified live sibling checks at equal endpoints only with a unique remote and provably independent bindings across the entire admitted group, including across same-address remote replacement.
+- [x] Any matching remote alias or shared local reader, unproved paths and unidentified requests retain endpoint cleanup. Selected-pair failure, reset, response matching and consent policy remain unchanged.
 
 ### Validation for W2
 
