@@ -307,3 +307,32 @@ func TestListenUDPInPortRange_DefaultsPortMaxToFFFF(t *testing.T) {
 
 	require.Equal(t, []int{65535}, captor.attempts)
 }
+
+func TestLocalInterfacesMappedIPv6(t *testing.T) {
+	iface := transport.NewInterface(net.Interface{Index: 1, Name: "eth0", Flags: net.FlagUp})
+	iface.AddAddress(&net.IPNet{IP: net.ParseIP("::ffff:192.0.2.10"), Mask: net.CIDRMask(120, 128)})
+	iface.AddAddress(&net.IPNet{IP: net.ParseIP("192.0.2.11"), Mask: net.CIDRMask(24, 32)})
+	iface.AddAddress(&net.IPNet{IP: net.ParseIP("2001:db8::1"), Mask: net.CIDRMask(64, 128)})
+	network := &fixedInterfacesNet{list: []*transport.Interface{iface}}
+
+	for _, tc := range []struct {
+		name  string
+		types []NetworkType
+		want  []string
+	}{
+		{"IPv4", []NetworkType{NetworkTypeUDP4}, []string{"192.0.2.11"}},
+		{"IPv6", []NetworkType{NetworkTypeUDP6}, []string{"2001:db8::1"}},
+		{"dual stack", []NetworkType{NetworkTypeUDP4, NetworkTypeUDP6}, []string{"192.0.2.11", "2001:db8::1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ifaces, addrs, err := localInterfaces(network, nil, nil, tc.types, false)
+			require.NoError(t, err)
+			require.Len(t, ifaces, 1)
+			var got []string
+			for _, entry := range addrs {
+				got = append(got, entry.addr.String())
+			}
+			require.ElementsMatch(t, tc.want, got)
+		})
+	}
+}
