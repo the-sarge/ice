@@ -113,8 +113,8 @@ go test . -run '^Test(UDPRegistrationLifetime|UDPMux_GetConn_SharedRefcount|UDPM
 
 ### Acceptance criteria for M2
 
-- [ ] With either cleanup order the intended replacement reads the request without a third acquisition. A different live local address survives an individual close.
-- [ ] A valid claim survives stale expiry, an abandoned stream expires, and immediate reuse and shutdown satisfy the matrix.
+- [x] With either cleanup order the intended replacement reads the request without a third acquisition. A different live local address survives an individual close.
+- [x] A valid claim survives stale expiry, an abandoned stream expires, and immediate reuse and shutdown satisfy the matrix.
 
 ### Validation for M2
 
