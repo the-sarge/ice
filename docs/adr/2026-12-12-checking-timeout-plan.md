@@ -10,7 +10,7 @@ Accepted 12 December 2026. Track 1 of 6 in the [ICE connectivity program](2026-1
 
 ## D1. Give a restarted generation its full checking interval
 
-**Current shape.** `gather.go:309–320,328–356,392–409` installs initial credentials separately and restarts on a subsequent local credential change. The Agent loop can remain in Checking. At `agent.go:429–466` the scheduler notices only a change of state. Failure clears candidates, pairs and pending requests (`agent.go:517–549`). With a ten-second initial allowance, a one-second check interval and a restart at 8.5 seconds, failure occurred at second 11 even when both credentials changed.
+**Current shape.** `gather.go:309–320,328–356,392–409` installs initial credentials separately and restarts on a subsequent local credential change. The Agent loop can remain in Checking. At `agent.go:429–466` the scheduler notices only a change of state. Failure clears candidates, pairs and pending requests (`agent.go:517–549`). With a ten-second allowance, a one-second check interval and an empty restart pass at 8.5 seconds, failure occurred at second 11 even when both credentials changed. Publishing a host can instead force contact and rearm the interval (`agent.go:997–1002,1335–1348,499–508`). Immediate publication at 8.5 seconds shifts the unfixed failure to 10.5 seconds.
 
 **Decision.** The Agent loop owns the start of initial checking for the current generation. Invalidate that start at the successful restart transition. Establish it on the first checking cycle for that generation, keeping normal entry into Checking, even if several restarts precede a cycle. A queued wakeup evaluates current loop state. Preserve elapsed time on a rejected or unchanged gather, a new candidate, a role switch or a remote-only update. Use the existing strictly-greater-than comparison on a checking cycle and the existing interval calculation. A restart before checking starts does not run down a clock. Do not delay the start for candidates or replacement remote credentials.
 
@@ -32,7 +32,7 @@ Accepted 12 December 2026. Track 1 of 6 in the [ICE connectivity program](2026-1
 
 ### Evidence for D1
 
-**Regression first.** Start with `TestInitialCheckingGeneration` using Go virtual time, Gather, StartDial and the state callback. Hold connectivity unsuccessful. Advance 8.5 seconds into a ten-second allowance with one-second checks, restart with both credentials changed and observe through second 11. Assert no premature failure, no duplicate Checking event, and eventual failure on the first scheduled check strictly beyond a full new window. Anchor that expectation to the first new cycle. Keep one fresh host candidate observable until failure, then confirm release. A state callback alone misses premature candidate deletion.
+**Regression first.** Start with `TestInitialCheckingGeneration` using Go virtual time, Gather, StartDial and the state callback. Hold connectivity unsuccessful. Advance 8.5 seconds into a ten-second allowance with one-second checks, restart with both credentials changed and publish a fresh host through a local adapter. Sample state at second 11 after draining pending work. No scheduled contact at that instant is required. Assert no premature failure, no duplicate Checking event, and eventual failure on the first scheduled check strictly beyond a full new window. Anchor that expectation to the first new cycle. Keep one fresh host candidate observable until failure, then confirm release. A state callback alone misses premature candidate deletion.
 
 **Preservation checks.** Repeat the credential decision once with only the password changed. Contrast a same-credential pass, a rejected pass, a role change and a remote-only update with the original schedule. Exercise disabled failure beyond the ordinary deadline. Use the existing first-gather, restart, regather, failure-cleanup and Lite default tests for the remaining controls. Virtual time covers the logic. Production wakeup latency is outside the guarantee.
 
@@ -46,7 +46,7 @@ Accepted 12 December 2026. Track 1 of 6 in the [ICE connectivity program](2026-1
 
 ### Acceptance criteria for D1
 
-- [ ] A changed local generation still checks at second 11 in the specified schedule and receives the full new allowance before timeout cleanup.
+- [ ] The restarted generation remains in Checking with its fresh candidate at the second-11 observation. Cleanup occurs on the first cycle strictly beyond the allowance measured from the first new cycle.
 - [ ] Unchanged or rejected gathers and changes without a local restart do not buy additional time. Disabled failure stays disabled and the state callback receives no synthetic transition.
 
 ### Validation for D1

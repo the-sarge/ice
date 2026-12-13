@@ -13,7 +13,7 @@ Accepted 12 December 2026. Track 4 of 6 in the [ICE connectivity program](2026-1
 
 **Current shape.** `udp_mux.go:203–273` installs a close watcher that removes by fragment across both IP families. `shared_packet_conn.go:52–65,155–169` increments and releases references independently of lookup. `udp_muxed_conn.go:209–240` signals close before the watcher necessarily runs. `udp_mux.go:541–556,627–659` routes known peers by address first, then new checks by fragment. After explicit removal and same-key reuse, closing the old handle can route both kinds of packet to OnUnhandledPacket. Immediate reacquisition can return a closed connection.
 
-**Decision.** The UDP mux must serialize acquisition with final release for a registration identified by its actual connection, fragment key and family. Guarantee that acquisition either retains a still-live registration or installs a fresh one. Retire only the matching owner. A delayed close or an in-flight learn from a detached registration must not claim or erase its successor’s route. Remove a learned address only while its stored owner still matches. Order publication and retirement consistently across the registration and address maps. Keep explicit RemoveConnByUfrag as the existing bulk detach across families for that key. Do not close outstanding handles merely because the fragment was removed.
+**Decision.** The UDP mux must serialize acquisition with final release for a registration identified by its actual connection, fragment key and family. Guarantee that acquisition either retains a still-live registration or installs a fresh one. Retire only the matching owner. A delayed close or an in-flight learn from a detached registration must not claim or erase its successor’s route. Remove a learned address only while its stored owner still matches. Make same-owner learning idempotent. The mux must coordinate forward route publication, membership in the owner’s retirement index and ownership transfer as a single decision. `udp_muxed_conn.go:181–186,251–278` checks presence separately from append. Concurrent first learns can strip the reverse entry at `udp_mux.go:541–556` and defeat retirement enumeration at `udp_mux.go:265–272`. Preserve consistent lock order. Keep explicit RemoveConnByUfrag as the existing bulk detach across families for that key. Do not close outstanding handles merely because the fragment was removed.
 
 **Preservation and non-goals.** Keep handoff of learned destinations among live connections, URL-specific keys (`udp_mux_universal.go:119`), multiple handles, optional AddrPort capability, local deadlines, write aborts and shutdown. The Agent’s restart and explicit removal calls remain at `gather.go:392–409` and `agent.go:1576`. A packet already routed before retirement need not be replayed. No new packet demultiplexing policy.
 
@@ -35,6 +35,7 @@ Accepted 12 December 2026. Track 4 of 6 in the [ICE connectivity program](2026-1
 |---|---|---|---|
 | Same key after explicit detach | Preserve the replacement when the old handle closes. | Show delivery before and after cleanup with distinct new source checks. | Covered by plan |
 | Learned address or transfer | Remove only the retiring owner’s routes. Reject late publication by a detached owner. | Teach B a destination, retire A, deliver a reply without refreshing. Include a controlled stale learn against B’s route. | Covered by plan |
+| Concurrent first learns by one owner | Keep one effective reverse entry for the live owner and no stale route after retirement. | Coordinate two handles learning one canonical destination. Retire A, reuse the key and send a fresh Binding request from that destination to B before B writes. Assert B receives it and the reverse membership was unique. | Covered by plan |
 | Family and key isolation | Implicit release affects only that registration. Explicit removal keeps its bulk semantics. | Hold the other family on a wildcard listener. Contrast a different key and explicit removal. | Covered by plan |
 | Multiple references and immediate reuse | Keep the other handle usable, retire the last once and acquire a live successor. | Close one of two handles twice. Close the last, immediately reacquire and write before delayed cleanup. | Covered by plan |
 | Shutdown | Reject new acquisition and avoid a leaked waiter or restored mapping. | Close the mux with a handle held, release it and check closed acquisition. | Covered by plan |
@@ -55,7 +56,7 @@ Accepted 12 December 2026. Track 4 of 6 in the [ICE connectivity program](2026-1
 
 ### Acceptance criteria for M1
 
-- [ ] B receives both a new check and an already learned reply after A closes. A retired owner cannot overwrite or delete a transferred route.
+- [ ] B receives both a new check and an already learned reply after A closes. Repeated learning keeps the route enumerable for cleanup. A retired owner cannot intercept a successor’s check, overwrite or delete a transferred route.
 - [ ] Immediate reacquisition is writable. Independent handles, sibling families, explicit detach and shutdown retain the listed behavior.
 
 ### Validation for M1
@@ -80,7 +81,7 @@ go test . -run '^Test(UDPRegistrationLifetime|UDPMux_GetConn_SharedRefcount|UDPM
 
 **Scope and authority.** New slice, no blocker or unmerged prerequisite. Use existing in-memory authority only. No newly authoritative persisted fact, transitional representation, double open or removal slice. Existing behavior outside this contract remains in place.
 
-**Blast radius.** Keep any synchronization out of blocking reads, writes, close and worker waits. Do not call back into the mux while holding an inverted packet lock. Shutdown must drain existing workers without reviving a retired registration. No new framing, cross-stream access, extra reader, retry or UDP lifetime change. Preserve exported signatures, schemas, authentication, trust assumptions and dependencies. No known untraced effect inside this scope.
+**Blast radius.** Keep any synchronization out of blocking reads, writes, close and worker waits. Do not call back into the mux while holding an inverted packet lock. Shutdown must drain existing workers without reviving a retired registration. `tcp_mux.go:326–348` marks the mux closed and clears the maps before waiting. The same closed-state decision must gate public acquisition and inbound lookup or creation under the mux lock. When shutdown wins, close the late stream outside the lock without publishing an entry, timer or watcher. No new framing, cross-stream access, extra reader, retry or UDP lifetime change. Preserve exported signatures, schemas, authentication, trust assumptions and dependencies. No known untraced effect inside this scope.
 
 **Representation contract.** Canonical-subset guarantee for the built-in TCP mux’s supported family, local IP key, decoded username fragment, connection identity, existing claim timer and framed first message. TCP mux lookup owns the key, and existing stream framing and STUN parsing own the inputs. Preserve existing zone treatment. A peer may connect before the local claimant. Protect the current reader under delayed close and expiry. This domain and the finite evidence below apply to both acceptance criteria.
 
@@ -94,7 +95,7 @@ go test . -run '^Test(UDPRegistrationLifetime|UDPMux_GetConn_SharedRefcount|UDPM
 | Last handle and immediate lookup | Retain live shared references. Do not reissue a released connection. | Close one shared handle, then the last and immediately reacquire before a late cleanup. | Covered by plan |
 | Inbound connection before claim | Allow zero-reference adoption. Claim defeats stale expiry. | Adopt the waiting stream, exercise the old expiry opportunity and read the packet. | Covered by plan |
 | Unclaimed expiry | Release the abandoned connection. Later lookup is independent. | Let expiry win, verify the old stream closes and reacquire successfully. | Covered by plan |
-| Address isolation and shutdown | Preserve other local entries on individual close, bulk remove by fragment and drain on shutdown. | Exercise a sibling local address, explicit removal and closed-mux acquisition. | Covered by plan |
+| Address isolation and shutdown | Preserve other local entries on individual close, bulk remove by fragment and drain on shutdown. | Exercise a sibling local address, explicit removal and closed-mux acquisition. Hold an accepted stream’s first frame until shutdown marks the mux closed. Release it and observe stream closure, no published entry and worker drainage without advancing the adoption timer. | Covered by plan |
 
 ### Evidence for M2
 
