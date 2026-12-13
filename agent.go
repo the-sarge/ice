@@ -2151,6 +2151,11 @@ func (a *Agent) GetSelectedCandidatePair() (*CandidatePair, error) {
 		return nil, err
 	}
 
+	// The wire form of a masked host carries the transport but not the listener family.
+	if host, ok := local.(*CandidateHost); ok && isMulticastDNSCandidate(host) {
+		host.networkType = selectedPair.Local.NetworkType()
+	}
+
 	remote, err := selectedPair.Remote.copy()
 	if err != nil {
 		return nil, err
