@@ -112,10 +112,11 @@ func bindingCapability(t *testing.T) error {
 		return fmt.Errorf("send RTM_GETROUTE: %w", err)
 	}
 	var reply [4096]byte
-	n, _, err := unix.Recvfrom(route, reply[:], 0)
+	n, _, recvFlags, _, err := unix.Recvmsg(route, reply[:], nil, 0)
 	if err != nil {
 		return fmt.Errorf("receive RTM_GETROUTE: %w", err)
 	}
+	require.Zero(t, recvFlags)
 	messages, err := syscall.ParseNetlinkMessage(reply[:n])
 	require.NoError(t, err)
 	require.Len(t, messages, 1)

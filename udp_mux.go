@@ -765,7 +765,7 @@ func observeUDPBinding(conn net.PacketConn) netip.AddrPort {
 
 // specificUDPBinding never queries the routing table on the Agent loop.
 func (m *UDPMuxDefault) specificUDPBinding(network NetworkType) netip.AddrPort {
-	if m == nil || !network.IsUDP() {
+	if m == nil || m.IsClosed() || !network.IsUDP() {
 		return netip.AddrPort{}
 	}
 	bound := m.eligibleBinding
