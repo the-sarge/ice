@@ -393,3 +393,146 @@ func TestAgentCloseClearsSharedUDPMuxAbortDeadlineForOtherAgent(t *testing.T) {
 		}
 	})
 }
+
+func TestInitialCheckingGeneration(t *testing.T) {
+	const (
+		initialUfrag    = "initial"
+		initialPassword = "initial-password-with-enough-bits"
+		newPassword     = "replacement-password-with-enough-bits"
+	)
+
+	start := func(t *testing.T, failedTimeout time.Duration) (*Agent, func(...ConnectionState)) {
+		t.Helper()
+
+		ip := net.IPv4(10, 0, 0, 1)
+		addr := &net.UDPAddr{IP: ip, Port: 5001}
+		agent, err := NewAgent(
+			WithNet(newHostGatherNet(addr)),
+			WithUDPMux(newSequencedUDPMux(false, []net.Addr{addr})),
+			WithMulticastDNSMode(MulticastDNSModeDisabled),
+			WithCheckInterval(time.Second),
+			WithDisconnectedTimeout(5*time.Second),
+			WithFailedTimeout(failedTimeout),
+		)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, agent.Close()) })
+
+		var states []ConnectionState
+		require.NoError(t, agent.OnConnectionStateChange(func(state ConnectionState) {
+			states = append(states, state)
+		}))
+		require.NoError(t, agent.OnCandidate(func(Candidate) {}))
+		require.NoError(t, agent.Gather(WithCandidateTypes(nil),
+			WithLocalCredentials(initialUfrag, initialPassword)))
+		_, err = agent.StartDial("remote", "remote-password")
+		require.NoError(t, err)
+		synctest.Wait()
+		require.Equal(t, []ConnectionState{ConnectionStateChecking}, states)
+
+		time.Sleep(8500 * time.Millisecond)
+
+		return agent, func(want ...ConnectionState) {
+			t.Helper()
+			synctest.Wait()
+			require.Equal(t, want, states)
+		}
+	}
+
+	t.Run("both credentials change and a host arrives", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, expectStates := start(t, 5*time.Second)
+
+			require.NoError(t, agent.Gather(WithNetworkTypes([]NetworkType{NetworkTypeUDP4}),
+				WithCandidateTypes([]CandidateType{CandidateTypeHost}),
+				WithLocalCredentials("replacement", newPassword)))
+			synctest.Wait()
+			fresh, err := agent.GetLocalCandidates()
+			require.NoError(t, err)
+			require.Len(t, fresh, 1)
+
+			// Host publication forces the first new check at 8.5s.
+			time.Sleep(2500 * time.Millisecond) // 11s
+			expectStates(ConnectionStateChecking)
+			current, err := agent.GetLocalCandidates()
+			require.NoError(t, err)
+			require.Equal(t, fresh, current)
+
+			time.Sleep(7500 * time.Millisecond) // 18.5s, exactly the allowance
+			expectStates(ConnectionStateChecking)
+			current, err = agent.GetLocalCandidates()
+			require.NoError(t, err)
+			require.Equal(t, fresh, current)
+
+			time.Sleep(time.Second) // 19.5s, first cycle beyond the allowance
+			expectStates(ConnectionStateChecking, ConnectionStateFailed)
+			current, err = agent.GetLocalCandidates()
+			require.NoError(t, err)
+			require.Empty(t, current)
+		})
+	})
+
+	t.Run("password only without a host", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, expectStates := start(t, 5*time.Second)
+			require.NoError(t, agent.Gather(WithCandidateTypes(nil), WithLocalCredentials(initialUfrag, newPassword)))
+			// Without publication the first new cycle is the scheduled check at 9s.
+			time.Sleep(10500 * time.Millisecond) // 19s
+			expectStates(ConnectionStateChecking)
+			time.Sleep(time.Second)
+			expectStates(ConnectionStateChecking, ConnectionStateFailed)
+		})
+	})
+
+	t.Run("new host with unchanged credentials", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, expectStates := start(t, 5*time.Second)
+			require.NoError(t, agent.Gather(WithNetworkTypes([]NetworkType{NetworkTypeUDP4}),
+				WithCandidateTypes([]CandidateType{CandidateTypeHost}),
+				WithLocalCredentials(initialUfrag, initialPassword)))
+			synctest.Wait()
+			current, err := agent.GetLocalCandidates()
+			require.NoError(t, err)
+			require.Len(t, current, 1)
+			// Publication shifts the next scheduled check to 9.5s but keeps the original start.
+			time.Sleep(time.Second)
+			expectStates(ConnectionStateChecking)
+			time.Sleep(time.Second)
+			expectStates(ConnectionStateChecking, ConnectionStateFailed)
+		})
+	})
+
+	for _, tc := range []struct {
+		name   string
+		change func(*testing.T, *Agent)
+	}{
+		{"rejected gather", func(t *testing.T, agent *Agent) {
+			require.ErrorIs(t, agent.Gather(WithLocalCredentials("replacement", "short")), ErrLocalPwdInsufficientBits)
+		}},
+		{"role switch", func(t *testing.T, agent *Agent) {
+			require.NoError(t, agent.loop.Run(agent.loop, func(context.Context) { agent.setRole(false) }))
+		}},
+		{"remote credentials", func(t *testing.T, agent *Agent) {
+			require.NoError(t, agent.SetRemoteCredentials("other-remote", "other-password"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				agent, expectStates := start(t, 5*time.Second)
+				tc.change(t, agent)
+				time.Sleep(1500 * time.Millisecond) // 10s
+				expectStates(ConnectionStateChecking)
+				time.Sleep(time.Second)
+				expectStates(ConnectionStateChecking, ConnectionStateFailed)
+			})
+		})
+	}
+
+	t.Run("disabled failure", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			agent, expectStates := start(t, 0)
+			require.NoError(t, agent.Gather(WithCandidateTypes(nil), WithLocalCredentials(initialUfrag, newPassword)))
+			time.Sleep(12 * time.Second)
+			expectStates(ConnectionStateChecking)
+		})
+	})
+}
