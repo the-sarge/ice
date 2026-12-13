@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -417,25 +418,33 @@ func TestInitialCheckingGeneration(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, agent.Close()) })
 
-		var states []ConnectionState
+		var (
+			mu     sync.Mutex
+			states []ConnectionState
+		)
 		require.NoError(t, agent.OnConnectionStateChange(func(state ConnectionState) {
+			mu.Lock()
 			states = append(states, state)
+			mu.Unlock()
 		}))
+		expectStates := func(want ...ConnectionState) {
+			t.Helper()
+			synctest.Wait()
+			mu.Lock()
+			got := slices.Clone(states)
+			mu.Unlock()
+			require.Equal(t, want, got)
+		}
 		require.NoError(t, agent.OnCandidate(func(Candidate) {}))
 		require.NoError(t, agent.Gather(WithCandidateTypes(nil),
 			WithLocalCredentials(initialUfrag, initialPassword)))
 		_, err = agent.StartDial("remote", "remote-password")
 		require.NoError(t, err)
-		synctest.Wait()
-		require.Equal(t, []ConnectionState{ConnectionStateChecking}, states)
+		expectStates(ConnectionStateChecking)
 
 		time.Sleep(8500 * time.Millisecond)
 
-		return agent, func(want ...ConnectionState) {
-			t.Helper()
-			synctest.Wait()
-			require.Equal(t, want, states)
-		}
+		return agent, expectStates
 	}
 
 	t.Run("both credentials change and a host arrives", func(t *testing.T) {
