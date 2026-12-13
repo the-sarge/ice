@@ -34,8 +34,9 @@ type muxedAddrPortConn interface {
 //
 // Each wrapper owns its own context. Close() cancels that context, which
 // unblocks any in-flight ReadFrom on this wrapper — without affecting
-// siblings that still hold their own references. The underlying connection
-// itself is closed only when the last wrapper is released.
+// siblings that still hold their own references. Only the last wrapper
+// closes the underlying connection on release. The mux can also close it
+// during shutdown.
 type sharedPacketConn struct {
 	underlying muxedPacketConn
 	refs       *atomic.Int32
