@@ -1728,7 +1728,7 @@ func TestGatherCandidatesLocalUDPMux(t *testing.T) {
 			require.NoError(t, agent.Close())
 		}()
 
-		err = agent.gatherCandidatesLocalUDPMux(context.Background(), agent.gatherGeneration, agent.localUfrag, agent.mDNSMode)
+		err = agent.gatherCandidatesLocalUDPMux(context.Background(), mustGatherConfigForAgent(t, agent), agent.gatherGeneration)
 		require.ErrorIs(t, err, errUDPMuxDisabled)
 	})
 
@@ -1744,7 +1744,7 @@ func TestGatherCandidatesLocalUDPMux(t *testing.T) {
 
 		require.NoError(t, agent.OnCandidate(func(Candidate) {}))
 
-		err = agent.gatherCandidatesLocalUDPMux(context.Background(), agent.gatherGeneration, agent.localUfrag, agent.mDNSMode)
+		err = agent.gatherCandidatesLocalUDPMux(context.Background(), mustGatherConfigForAgent(t, agent), agent.gatherGeneration)
 		require.NoError(t, err)
 
 		candidates, err := agent.GetLocalCandidates()
@@ -2963,7 +2963,7 @@ func TestGatherCandidatesLocalHostErrorPaths(t *testing.T) {
 		})
 		require.NoError(t, agent.OnCandidate(func(Candidate) {}))
 
-		assert.NoError(t, agent.gatherCandidatesLocalUDPMux(context.Background(), agent.gatherGeneration, agent.localUfrag, agent.mDNSMode))
+		assert.NoError(t, agent.gatherCandidatesLocalUDPMux(context.Background(), mustGatherConfigForAgent(t, agent), agent.gatherGeneration))
 
 		assert.True(t, mux.conn.closed)
 		cands, err := agent.GetLocalCandidates()

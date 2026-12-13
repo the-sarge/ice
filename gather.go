@@ -536,6 +536,13 @@ func (a *Agent) gatherServerReflexiveCandidates(ctx context.Context, wg *sync.Wa
 	}
 }
 
+// hostNetwork checks each rewritten address against the exact combinations for this pass.
+func (config *gatherConfig) hostNetwork(network string, ip netip.Addr) (NetworkType, bool) {
+	kind, err := determineNetworkType(network, ip)
+
+	return kind, err == nil && slices.Contains(config.networkTypes, kind)
+}
+
 func (a *Agent) gatherCandidatesLocal(ctx context.Context, config *gatherConfig, generation uint64) {
 	localUfrag, mdnsMode := config.localUfrag, config.mDNSMode
 	networks := map[string]struct{}{}
@@ -549,7 +556,7 @@ func (a *Agent) gatherCandidatesLocal(ctx context.Context, config *gatherConfig,
 
 	// When UDPMux is enabled, skip other UDP candidates
 	if a.udpMux != nil {
-		if err := a.gatherCandidatesLocalUDPMux(ctx, generation, localUfrag, mdnsMode); err != nil {
+		if err := a.gatherCandidatesLocalUDPMux(ctx, config, generation); err != nil {
 			a.log.Warnf("Failed to create host candidate for UDPMux: %s", err)
 		}
 		delete(networks, udp)
@@ -580,6 +587,10 @@ func (a *Agent) gatherCandidatesLocal(ctx context.Context, config *gatherConfig,
 			}
 
 			for network := range networks {
+				if _, allowed := config.hostNetwork(network, mappedIP); !allowed {
+					continue
+				}
+
 				type connAndPort struct {
 					conn net.PacketConn
 					port int
@@ -689,8 +700,10 @@ func (a *Agent) gatherCandidatesLocal(ctx context.Context, config *gatherConfig,
 
 					candidateHost, err := NewCandidateHost(&hostConfig)
 
-					if err == nil && mdnsMode == MulticastDNSModeQueryAndGather {
-						err = candidateHost.setIPAddr(addr)
+					// Direct hosts retain their resolved transport even when a masked name
+					// or an IPv6 zone ending in .local or .invalid looks like a hostname.
+					if err == nil && candidateHost.addr() == nil {
+						err = candidateHost.setIPAddr(mappedIP)
 					}
 
 					if err != nil {
@@ -742,16 +755,17 @@ func shouldFilterLocationTracked(candidateIP net.IP) bool {
 
 func (a *Agent) gatherCandidatesLocalUDPMux(
 	ctx context.Context,
+	config *gatherConfig,
 	generation uint64,
-	localUfrag string,
-	mdnsMode MulticastDNSMode,
 ) error {
+	localUfrag, mdnsMode := config.localUfrag, config.mDNSMode
 	if a.udpMux == nil {
 		return errUDPMuxDisabled
 	}
 
 	localAddresses := a.udpMux.GetListenAddresses()
 	type hostKey struct {
+		network         NetworkType
 		address         string
 		port            int
 		locationTracked bool
@@ -791,6 +805,14 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 				isLocationTracked = shouldFilterLocationTracked(rewrittenCandidateIP(candidateIP, udpAddr.IP))
 			}
 
+			transportIP := rewrittenCandidateIP(address, udpAddr.IP)
+			ip, valid := netip.AddrFromSlice(transportIP)
+			networkType, allowed := config.hostNetwork(udp, ip)
+			// Preserve the existing constructor error and cleanup path for malformed listener addresses.
+			if valid && !allowed {
+				continue
+			}
+
 			hostConfig := CandidateHostConfig{
 				Network:           udp,
 				Address:           address,
@@ -803,7 +825,7 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 			// otherwise, addCandidate() detects the duplicate candidate
 			// and close its connection, invalidating all candidates
 			// that share the same connection.
-			key := hostKey{hostConfig.Address, hostConfig.Port, hostConfig.IsLocationTracked}
+			key := hostKey{networkType, hostConfig.Address, hostConfig.Port, hostConfig.IsLocationTracked}
 			if _, ok := existingConfigs[key]; ok {
 				continue
 			}
@@ -815,7 +837,7 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 
 			transportConfig := hostConfig
 			if mdnsMode != MulticastDNSModeQueryAndGather {
-				transportConfig.Address = rewrittenCandidateIP(address, udpAddr.IP).String()
+				transportConfig.Address = transportIP.String()
 			}
 			cand, err := NewCandidateHost(&transportConfig)
 			if err != nil {
@@ -824,6 +846,10 @@ func (a *Agent) gatherCandidatesLocalUDPMux(
 				continue
 			}
 
+			if mdnsMode == MulticastDNSModeQueryAndGather && valid {
+				// A masked shared listener supplies a family, but must stay unresolved.
+				cand.networkType = networkType
+			}
 			cand.address = address
 			a.rewriteCandidatePort(&cand.candidateBase, udpAddr.IP.String(), "")
 
