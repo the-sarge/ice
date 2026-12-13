@@ -29,7 +29,10 @@ type TCPMux interface {
 	RemoveConnByUfrag(ufrag string)
 }
 
-type ipAddr string
+type tcpLocalKey struct {
+	ipv6 bool
+	ip   string
+}
 
 // TCPMuxDefault muxes TCP net.Conns into net.PacketConns and groups them by
 // Ufrag. It is a default implementation of TCPMux interface.
@@ -37,8 +40,8 @@ type TCPMuxDefault struct {
 	params *TCPMuxParams
 	closed bool
 
-	// connsIPv4 and connsIPv6 are maps of all tcpPacketConns indexed by ufrag and local address
-	connsIPv4, connsIPv6 map[string]map[ipAddr]*tcpPacketConn
+	// Registrations are grouped by fragment for explicit bulk removal.
+	conns map[string]map[tcpLocalKey]*tcpPacketConn
 
 	mu sync.Mutex
 	wg sync.WaitGroup
@@ -87,8 +90,7 @@ func NewTCPMuxDefault(params TCPMuxParams) (*TCPMuxDefault, error) {
 	mux := &TCPMuxDefault{
 		params: &params,
 
-		connsIPv4: map[string]map[ipAddr]*tcpPacketConn{},
-		connsIPv6: map[string]map[ipAddr]*tcpPacketConn{},
+		conns: make(map[string]map[tcpLocalKey]*tcpPacketConn),
 	}
 
 	mux.wg.Go(func() {
@@ -128,68 +130,108 @@ func (m *TCPMuxDefault) GetConnByUfrag(ufrag string, isIPv6 bool, local net.IP) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.closed {
-		return nil, io.ErrClosedPipe
+	conn, err := m.lookup(ufrag, isIPv6, local, false)
+	if err != nil {
+		return nil, err
 	}
-
-	conn, ok := m.getConn(ufrag, isIPv6, local)
-	if ok {
-		conn.ClearAliveTimer()
-	} else {
-		var err error
-		conn, err = m.createConn(ufrag, isIPv6, local, false)
-		if err != nil {
-			return nil, err
-		}
-	}
+	m.stopExpiry(conn)
 
 	return newSharedPacketConn(conn, &conn.refs), nil
 }
 
-func (m *TCPMuxDefault) createConn(ufrag string, isIPv6 bool, local net.IP, fromStun bool) (*tcpPacketConn, error) {
+// lookup runs under m.mu for both callers and inbound streams. A published
+// connection with no references is waiting for its first claim.
+func (m *TCPMuxDefault) lookup(ufrag string, isIPv6 bool, local net.IP, fromStun bool) (*tcpPacketConn, error) {
+	if m.closed {
+		return nil, io.ErrClosedPipe
+	}
+	key := tcpLocalKey{ipv6: isIPv6, ip: local.String()}
+	if conn := m.conns[ufrag][key]; conn != nil {
+		return conn, nil
+	}
 	addr, ok := m.LocalAddr().(*net.TCPAddr)
 	if !ok {
 		return nil, ErrGetTransportAddress
 	}
 	localAddr := *addr
-	// Note: this is missing zone for IPv6
 	localAddr.IP = local
 
-	var alive time.Duration
-	if fromStun {
-		alive = m.params.AliveDurationForConnFromStun
-	}
-
 	conn := newTCPPacketConn(tcpPacketParams{
-		ReadBuffer:    m.params.ReadBufferSize,
-		WriteBuffer:   m.params.WriteBufferSize,
-		LocalAddr:     &localAddr,
-		Logger:        m.params.Logger,
-		AliveDuration: alive,
+		ReadBuffer:  m.params.ReadBufferSize,
+		WriteBuffer: m.params.WriteBufferSize,
+		LocalAddr:   &localAddr,
+		Logger:      m.params.Logger,
 	})
-
-	var conns map[ipAddr]*tcpPacketConn
-	if isIPv6 {
-		if conns, ok = m.connsIPv6[ufrag]; !ok {
-			conns = make(map[ipAddr]*tcpPacketConn)
-			m.connsIPv6[ufrag] = conns
-		}
-	} else {
-		if conns, ok = m.connsIPv4[ufrag]; !ok {
-			conns = make(map[ipAddr]*tcpPacketConn)
-			m.connsIPv4[ufrag] = conns
-		}
+	conn.mux = m
+	conn.ufrag = ufrag
+	conn.key = key
+	if m.conns[ufrag] == nil {
+		m.conns[ufrag] = make(map[tcpLocalKey]*tcpPacketConn)
 	}
-	// Note: this is missing zone for IPv6
-	connKey := ipAddr(local.String())
-	conns[connKey] = conn
-
-	m.wg.Go(func() {
-		<-conn.CloseChannel()
-		m.removeConnByUfragAndLocalHost(ufrag, connKey)
-	})
-
+	m.conns[ufrag][key] = conn
+	// Shutdown also drains physical closes already detached by another caller.
+	m.wg.Add(1)
+	if d := m.params.AliveDurationForConnFromStun; fromStun && d > 0 {
+		m.wg.Add(1)
+		conn.aliveTimer = time.AfterFunc(d, func() {
+			defer m.wg.Done()
+			m.expire(conn)
+		})
+	}
 	return conn, nil
+}
+
+// stopExpiry runs under m.mu. An already running callback owns its own Done.
+func (m *TCPMuxDefault) stopExpiry(conn *tcpPacketConn) {
+	if conn.aliveTimer != nil {
+		if conn.aliveTimer.Stop() {
+			m.wg.Done()
+		}
+		conn.aliveTimer = nil
+	}
+}
+
+func (m *TCPMuxDefault) expire(conn *tcpPacketConn) {
+	m.mu.Lock()
+	expired := conn.refs.Load() == 0 && m.detach(conn)
+	m.mu.Unlock()
+	if expired {
+		m.closeRegistration(conn)
+		m.params.Logger.Warn("close tcp packet conn by alive timeout")
+	}
+}
+
+// release runs once per shared handle. The last handle retires its
+// registration before another lookup can claim the same reader.
+func (t *tcpPacketConn) release() error {
+	m := t.mux
+	m.mu.Lock()
+	retired := t.refs.Add(-1) == 0 && m.detach(t)
+	m.mu.Unlock()
+	if retired {
+		m.closeRegistration(t)
+	}
+	return nil
+}
+
+// detach retires exactly one registration under m.mu. Only the caller
+// that removed it is responsible for closing it after unlocking.
+func (m *TCPMuxDefault) detach(conn *tcpPacketConn) bool {
+	group := m.conns[conn.ufrag]
+	if group[conn.key] != conn {
+		return false
+	}
+	m.stopExpiry(conn)
+	delete(group, conn.key)
+	if len(group) == 0 {
+		delete(m.conns, conn.ufrag)
+	}
+	return true
+}
+
+func (m *TCPMuxDefault) closeRegistration(conn *tcpPacketConn) {
+	defer m.wg.Done()
+	m.closeAndLogError(conn)
 }
 
 func (m *TCPMuxDefault) closeAndLogError(closer io.Closer) {
@@ -292,22 +334,13 @@ func (m *TCPMuxDefault) handleConn(conn net.Conn) {
 	}
 	m.mu.Lock()
 
-	packetConn, ok := m.getConn(ufrag, isIPv6, localAddr.IP)
-	if !ok {
-		packetConn, err = m.createConn(ufrag, isIPv6, localAddr.IP, true)
-		if err != nil {
-			m.mu.Unlock()
-			m.closeAndLogError(conn)
-			m.params.Logger.Warnf(
-				"Failed to create packetConn for STUN message from %s to %s",
-				conn.RemoteAddr(),
-				conn.LocalAddr(),
-			)
-
-			return
-		}
-	}
+	packetConn, err := m.lookup(ufrag, isIPv6, localAddr.IP, true)
 	m.mu.Unlock()
+	if err != nil {
+		m.closeAndLogError(conn)
+		m.params.Logger.Warnf("Failed to create packetConn for STUN message from %s to %s: %s", conn.RemoteAddr(), conn.LocalAddr(), err)
+		return
+	}
 
 	if err := packetConn.AddConn(conn, buf); err != nil {
 		m.closeAndLogError(conn)
@@ -327,103 +360,37 @@ func (m *TCPMuxDefault) Close() error {
 	m.mu.Lock()
 	m.closed = true
 
-	for _, conns := range m.connsIPv4 {
-		for _, conn := range conns {
-			m.closeAndLogError(conn)
+	var removed []*tcpPacketConn
+	for _, group := range m.conns {
+		for _, conn := range group {
+			m.detach(conn)
+			removed = append(removed, conn)
 		}
 	}
-	for _, conns := range m.connsIPv6 {
-		for _, conn := range conns {
-			m.closeAndLogError(conn)
-		}
-	}
-
-	m.connsIPv4 = map[string]map[ipAddr]*tcpPacketConn{}
-	m.connsIPv6 = map[string]map[ipAddr]*tcpPacketConn{}
-
-	err := m.params.Listener.Close()
-
 	m.mu.Unlock()
 
+	// Listener.Close may wait for accepted streams to close.
+	for _, conn := range removed {
+		m.closeRegistration(conn)
+	}
+	err := m.params.Listener.Close()
 	m.wg.Wait()
 
 	return err
 }
 
-// RemoveConnByUfrag closes and removes a net.PacketConn by Ufrag.
+// RemoveConnByUfrag closes all local registrations for a fragment.
 func (m *TCPMuxDefault) RemoveConnByUfrag(ufrag string) {
-	removedConns := make([]*tcpPacketConn, 0, 4)
-
-	// Keep lock section small to avoid deadlock with conn lock
 	m.mu.Lock()
-	if conns, ok := m.connsIPv4[ufrag]; ok {
-		delete(m.connsIPv4, ufrag)
-		for _, conn := range conns {
-			removedConns = append(removedConns, conn)
-		}
-	}
-	if conns, ok := m.connsIPv6[ufrag]; ok {
-		delete(m.connsIPv6, ufrag)
-		for _, conn := range conns {
-			removedConns = append(removedConns, conn)
-		}
-	}
-
-	m.mu.Unlock()
-
-	// Close the connections outside the critical section to avoid
-	// deadlocking TCP mux if (*tcpPacketConn).Close() blocks.
-	for _, conn := range removedConns {
-		m.closeAndLogError(conn)
-	}
-}
-
-func (m *TCPMuxDefault) removeConnByUfragAndLocalHost(ufrag string, localIPAddr ipAddr) {
-	removedConns := make([]*tcpPacketConn, 0, 4)
-
-	// Keep lock section small to avoid deadlock with conn lock
-	m.mu.Lock()
-	if conns, ok := m.connsIPv4[ufrag]; ok {
-		if conn, ok := conns[localIPAddr]; ok {
-			delete(conns, localIPAddr)
-			if len(conns) == 0 {
-				delete(m.connsIPv4, ufrag)
-			}
-			removedConns = append(removedConns, conn)
-		}
-	}
-	if conns, ok := m.connsIPv6[ufrag]; ok {
-		if conn, ok := conns[localIPAddr]; ok {
-			delete(conns, localIPAddr)
-			if len(conns) == 0 {
-				delete(m.connsIPv6, ufrag)
-			}
-			removedConns = append(removedConns, conn)
-		}
+	var removed []*tcpPacketConn
+	for _, conn := range m.conns[ufrag] {
+		m.detach(conn)
+		removed = append(removed, conn)
 	}
 	m.mu.Unlock()
-
-	// Close the connections outside the critical section to avoid
-	// deadlocking TCP mux if (*tcpPacketConn).Close() blocks.
-	for _, conn := range removedConns {
-		m.closeAndLogError(conn)
+	for _, conn := range removed {
+		m.closeRegistration(conn)
 	}
-}
-
-func (m *TCPMuxDefault) getConn(ufrag string, isIPv6 bool, local net.IP) (val *tcpPacketConn, ok bool) {
-	var conns map[ipAddr]*tcpPacketConn
-	if isIPv6 {
-		conns, ok = m.connsIPv6[ufrag]
-	} else {
-		conns, ok = m.connsIPv4[ufrag]
-	}
-	if conns != nil {
-		// Note: this is missing zone for IPv6
-		connKey := ipAddr(local.String())
-		val, ok = conns[connKey]
-	}
-
-	return
 }
 
 const streamingPacketHeaderLen = 2
