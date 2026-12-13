@@ -535,7 +535,7 @@ func (a *Agent) updateConnectionState(newState ConnectionState) {
 	case ConnectionStateFailed:
 		// Connection has gone to failed, release all gathered candidates
 		a.removeUfragFromMux()
-		// Only the full controlled selector can have pending numbered checks.
+		// Only the full controlled selector defers received nominations until a check succeeds.
 		if selector, ok := a.getSelector().(*controlledSelector); ok {
 			clear(selector.pendingNumbers)
 		}
@@ -781,6 +781,10 @@ func (a *Agent) consentExpired(pair *CandidatePair) bool {
 func (a *Agent) revokeConsent(pair *CandidatePair) {
 	pair.consentRevoked = true
 	pair.state = CandidatePairStateFailed
+	if selector, ok := a.getSelector().(*controlledSelector); ok {
+		delete(selector.pendingNumbers, pair.id)
+		pair.nominateOnBindingSuccess = false
+	}
 	a.pendingBindingRequests = slices.DeleteFunc(a.pendingBindingRequests, func(request bindingRequest) bool {
 		return responseSymmetric(&request, pair.Local, pair.Remote.addrPort())
 	})
